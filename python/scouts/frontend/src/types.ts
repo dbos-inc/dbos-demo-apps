@@ -26,6 +26,7 @@ export interface Entry {
     url: string | null;
     points: number;
     comments: number;
+    posted_at: string;
   };
   why: string;
   discussion: string;

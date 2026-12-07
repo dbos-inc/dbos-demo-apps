@@ -41,6 +41,9 @@ export function MessageItem({ message, disabled, onReject }: Props) {
           )}
           <footer>
             <span>
+              Posted {new Date(story.posted_at).toLocaleDateString([], { month: 'short', day: 'numeric' })}
+            </span>
+            <span>
               {plural(story.points, 'point')}, {plural(story.comments, 'comment')}
             </span>
             {story.url?.startsWith('http') && (
