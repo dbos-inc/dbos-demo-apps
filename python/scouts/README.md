@@ -42,7 +42,6 @@ Set these environment variables before launching:
 | `DBOS_SYSTEM_DATABASE_URL` | A Postgres database to use instead of SQLite |
 | `DBOS_CONDUCTOR_KEY` | Connects the app to [DBOS Conductor](https://docs.dbos.dev/production/conductor) |
 | `OPENAI_MODEL` | The OpenAI model to use (default `gpt-6-luna`) |
-| `SLACK_WEBHOOK_URL` | A Slack webhook that also receives reports |
 
 The app has no sign-in and only accepts connections from your computer.
 

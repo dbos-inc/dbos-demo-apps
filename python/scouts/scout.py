@@ -1,10 +1,8 @@
 """A scout is a durable object: an agent that watches Hacker News for one topic."""
 
-import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, TypedDict
 
-import httpx
 from dbos import DBOS, DurableObject, SetEnqueueOptions, WorkflowHandle
 
 import llm
@@ -109,8 +107,6 @@ class Scout(DurableObject):
         # so no crash can make a scout repeat a story or lose one
         self.state.set_many(report_updates(me, checked_at, stories, entries))
         self.forget_old_days(checked_at)
-        if entries:
-            self.post_to_slack(me["brief"]["name"], entries)
         return len(entries)
 
     @DBOS.workflow()
@@ -199,18 +195,6 @@ class Scout(DurableObject):
         for key in self.state.keys():
             if key.startswith("seen:") and key < cutoff:
                 self.state.clear(key)
-
-    @DBOS.step()
-    def post_to_slack(self, name: str, entries: list[Entry]) -> None:
-        url = os.environ.get("SLACK_WEBHOOK_URL")
-        if not url:
-            return
-        try:
-            text = slack_text(name, entries)
-            httpx.post(url, json={"text": text}, timeout=5).raise_for_status()
-        except httpx.HTTPError as e:
-            # Reports are always in the app, so don't let Slack hold up the mailbox
-            DBOS.logger.error(f"Could not post to Slack: {type(e).__name__}")
 
     def messages(self, count: int, limit: int) -> list[dict[str, Any]]:
         keys = [message_key(n) for n in range(max(0, count - limit), count)]
@@ -307,15 +291,3 @@ def to_turn(message: dict[str, Any]) -> llm.ChatTurn:
         return {"role": "assistant", "content": f"I reported these stories:\n{titles}"}
     role = "user" if message["kind"] == "you" else "assistant"
     return {"role": role, "content": message["text"]}
-
-
-def slack_text(name: str, entries: list[Entry]) -> str:
-    def escape(text: str) -> str:
-        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-    lines = [f"*{escape(name)}*"]
-    for e in entries:
-        link = f"https://news.ycombinator.com/item?id={e['story']['id']}"
-        title = escape(e["story"]["title"]).replace("|", "¦")
-        lines.append(f"• <{link}|{title}>\n{escape(e['why'])}")
-    return "\n".join(lines)

@@ -75,7 +75,6 @@ def world(monkeypatch, dbos):
     monkeypatch.setattr(
         llm, "chat", lambda brief, schedule, turns: fake.chat(brief, turns)
     )
-    monkeypatch.delenv("SLACK_WEBHOOK_URL", raising=False)
     return fake
 
 

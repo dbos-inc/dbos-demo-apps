@@ -53,14 +53,14 @@ def report_updates(*args):
 
 
 @DBOS.step()
-def post_to_slack(self, name, entries):
+def forget_old_days(self, now):
     crash_if("after saving")
 
 
 real_report_updates = scout_module.report_updates
 for stub in (search_stories, pick_stories, read_comments, write_entry, report_updates):
     setattr(scout_module, stub.__name__, stub)
-Scout.post_to_slack = post_to_slack
+Scout.forget_old_days = forget_old_days
 
 DBOS(
     config={
