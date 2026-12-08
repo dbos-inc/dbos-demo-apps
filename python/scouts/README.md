@@ -44,7 +44,13 @@ class Scout(DurableObject):
         """Stop everything this scout does and forget everything it knows."""
 ```
 
-When you create a new scout, the application calls the `Scout.start` method, initializing a new scout object by setting its search terms, running an initial search, and creating a schedule for future searches.
+When you create a new scout, the application calls the `Scout.start` method, initializing a new scout object by setting its search terms, running an initial search, and creating a cron schedule that periodically runs `Scout.find_stories` to perform future searches.
+During normal operation, the scout is driven by the cron schedule: every so often `Scout.find_stories` runs, finds new stories, and records them for you to view.
+
+Scouts are fully interactive: if you have questions about what the scout is finding, or want to change what's searched for, you can chat with the scout.
+Internally, this calls `Scout.on_message`, supplying the scout's state to a chat agent so it can answer your questions and even change the search terms or scout schedule with `Scout.edit`.
+
+To ensure scout state remains consistent if it receives several messages at once, all workflows that edit scout state (such as `Scout.edit`, and some internal methods) go through a single "mailbox" queue, which is partitioned on scout ID with concurrency 1. This acts as a per-scout mutual exclusion lock, ensuring at most one method editing a particular scout's state can run at once.
 
 
 ## Setup
@@ -65,15 +71,6 @@ export OPENAI_API_KEY='your-api-key-here'
 
 The app is available at http://localhost:5173/.
 
-## How It Works
-
-Each scout is a **durable object**, defined in `scout.py`.
-Its state is stored in your database and its methods are durable workflows, so it keeps its schedule and memory through crashes and restarts.
-
-- **Scouts schedule themselves.** When a scout starts, it creates a schedule that calls its own `find_stories` method.
-- **Scouts do one thing at a time.** Every method that changes a scout's state goes through a mailbox: a queue partitioned by scout, with a concurrency of one per partition. Simultaneous messages can't overwrite each other.
-- **Checks don't hold up chat.** Checks are slow, so they run on a separate queue, only read state, and send what they find to the mailbox.
-- **Scouts never repeat a story.** A report and the list of stories it covers are saved in one transaction.
 
 ## Options
 
