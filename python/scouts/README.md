@@ -5,6 +5,8 @@ Scouts are always-on agents that watch Hacker News for you, built with DBOS dura
 Define a topic to search for, and a scout checks Hacker News on your schedule, reads discussions, and updates you on relevant new posts and comments.
 You can chat with a scout to change what it looks for.
 
+<img width="1894" height="946" alt="A scout's reports on AI agents, with a chat message asking it to skip product launches" src="https://github.com/user-attachments/assets/7b040754-8015-4455-8cec-e5e8be4b7798" />
+
 ## Setup
 
 You need [uv](https://docs.astral.sh/uv/), [Node.js](https://nodejs.org/), and an [OpenAI API key](https://platform.openai.com/api-keys).
