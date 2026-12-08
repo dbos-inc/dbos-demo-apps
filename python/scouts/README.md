@@ -2,7 +2,7 @@
 
 Scouts are always-on agents that watch Hacker News for you, built with DBOS durable objects.
 
-Describe what you care about, and a scout checks Hacker News on your schedule, reads the discussions, and writes to you only when something is worth your time.
+Define a topic to search for, and a scout checks Hacker News on your schedule, reads discussions, and updates you on relevant new posts and comments.
 You can chat with a scout to change what it looks for.
 
 ## Setup
