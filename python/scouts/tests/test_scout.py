@@ -15,9 +15,9 @@ from scout import (
     OVERLAP,
     Scout,
     ScoutIndex,
+    find_stories_now,
     seen_key,
     send,
-    start_check,
     window_start,
 )
 
@@ -108,7 +108,7 @@ def ready_scout(interest="postgres"):
 
 
 def check(scout, now=NOW):
-    result = start_check(scout, now).get_result()
+    result = find_stories_now(scout, now).get_result()
     eventually(lambda: idle(scout))
     return result
 
@@ -207,14 +207,14 @@ def test_chat_answers_during_a_check(world):
 
     world.pick = slow_pick
     world.stories.append(make_story("3"))
-    running = start_check(scout, NOW)
+    running = find_stories_now(scout, NOW)
     try:
         assert started.wait(10)
         send(scout.on_message, "hello", NOW).get_result()
         assert messages(scout, "scout")[-1]["text"] == "re: hello"
         assert running.get_status().status == "PENDING"
         # Asking for another check returns the one that's running
-        assert start_check(scout, NOW).workflow_id == running.workflow_id
+        assert find_stories_now(scout, NOW).workflow_id == running.workflow_id
     finally:
         release.set()
     assert running.get_result() == {"looked_at": 1, "sent": 1}
@@ -291,7 +291,7 @@ def test_delete_during_a_check_leaves_nothing(world):
 
     world.pick = slow_pick
     world.stories.append(make_story("3"))
-    running = start_check(scout, NOW)
+    running = find_stories_now(scout, NOW)
     try:
         assert started.wait(10)
         send(scout.delete).get_result()

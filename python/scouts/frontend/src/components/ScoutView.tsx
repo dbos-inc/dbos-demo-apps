@@ -7,7 +7,7 @@ import { MessageItem } from './MessageItem';
 
 function describeStatus(scout: Scout) {
   if (scout.active.includes('start')) return 'Getting ready…';
-  if (scout.active.includes('check')) return 'Checking Hacker News now…';
+  if (scout.active.includes('find_stories')) return 'Checking Hacker News now…';
   if (scout.last_check?.failed) return 'The last check failed. The next one will cover the gap.';
   if (!scout.last_checked) return 'Not checked yet.';
   const at = new Date(scout.last_checked).toLocaleString([], {
@@ -164,7 +164,7 @@ export function ScoutView({ id, onGone }: Props) {
           brief={scout.brief}
           schedule={scout.schedule}
           paused={scout.paused}
-          checking={active.includes('check')}
+          checking={active.includes('find_stories')}
           onSave={async (brief, schedule) => {
             await api.edit(id, brief, schedule);
             await refresh();

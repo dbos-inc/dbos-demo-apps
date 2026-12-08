@@ -9,7 +9,7 @@ from dbos import DBOS, DBOSConfig
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
-from scout import Scout, ScoutIndex, register_queues, send, start_check
+from scout import Scout, ScoutIndex, find_stories_now, register_queues, send
 
 app = FastAPI()
 
@@ -118,7 +118,7 @@ def show_scout(scout: ScoutParam) -> dict[str, Any]:
     checks = DBOS.list_workflows(
         object_name=scout.object_name,
         object_id=scout.object_id,
-        name=Scout.check.__qualname__,
+        name=Scout.find_stories.__qualname__,
         status=["SUCCESS", "ERROR"],
         sort_desc=True,
         limit=1,
@@ -164,7 +164,7 @@ def send_message(scout: ScoutParam, body: NewMessage) -> dict[str, str]:
 
 @app.post("/api/scouts/{scout_id}/check")
 def check_now(scout: ScoutParam) -> dict[str, str]:
-    return {"id": start_check(scout, now()).workflow_id}
+    return {"id": find_stories_now(scout, now()).workflow_id}
 
 
 @app.post("/api/scouts/{scout_id}/pause")

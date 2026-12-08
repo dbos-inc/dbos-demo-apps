@@ -51,14 +51,14 @@ def send(method: Any, *args: Any) -> WorkflowHandle[Any]:
         return DBOS.enqueue_workflow(MAILBOX, method, *args)
 
 
-def start_check(scout: "Scout", now: datetime) -> WorkflowHandle[Any]:
-    """Check for stories now. If a requested check is already waiting or running, return it."""
+def find_stories_now(scout: "Scout", now: datetime) -> WorkflowHandle[Any]:
+    """Find stories now. If a requested search is already waiting or running, return it."""
     with SetEnqueueOptions(
         queue_partition_key=scout.object_id,
-        deduplication_id=f"check:{scout.object_id}",
+        deduplication_id=f"find_stories:{scout.object_id}",
         duplication_policy="return-existing",
     ):
-        return DBOS.enqueue_workflow(RESEARCH, scout.check, now, None)
+        return DBOS.enqueue_workflow(RESEARCH, scout.find_stories, now, None)
 
 
 @DBOS.durable_object("Scout")
@@ -82,14 +82,14 @@ class Scout(DurableObject):
 
     @DBOS.workflow()
     def start(self, interest: str, schedule: Schedule, now: datetime) -> None:
-        """Set up a new scout and begin its first check."""
+        """Set up a new scout and begin finding stories."""
         ScoutIndex.add(self.object_id, now)
         # Start from the user's own words, so the scout works even if planning fails
         brief = Brief(name="New scout", interest=interest, skip=[], queries=[interest])
         self.state.set_many({"brief": brief, "schedule": schedule})
         self._create_schedule(schedule)
         self.state.set("brief", plan_brief(interest))
-        start_check(self, now)
+        find_stories_now(self, now)
 
     @DBOS.workflow()
     def file_report(
@@ -162,7 +162,9 @@ class Scout(DurableObject):
     # ---- Methods that run on the research queue ----
 
     @DBOS.workflow()
-    def check(self, scheduled_at: datetime, context: Any) -> Optional[dict[str, int]]:
+    def find_stories(
+        self, scheduled_at: datetime, context: Any
+    ) -> Optional[dict[str, int]]:
         """Look for new stories. Reads state but leaves changing it to file_report."""
         now = scheduled_at.astimezone(timezone.utc)
         me = self.state.get_many(["brief", "last_checked"])
@@ -204,7 +206,7 @@ class Scout(DurableObject):
     def _create_schedule(self, schedule: Schedule) -> None:
         DBOS.create_schedule(
             schedule_name=self.schedule_name,
-            workflow_fn=self.check,
+            workflow_fn=self.find_stories,
             schedule=CRONS[schedule["frequency"]].format(hour=schedule["hour"]),
             cron_timezone=schedule["timezone"],
             queue_name=RESEARCH,

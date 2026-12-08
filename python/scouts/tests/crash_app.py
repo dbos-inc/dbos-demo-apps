@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from dbos import DBOS
 
 import scout as scout_module
-from scout import Scout, register_queues, start_check
+from scout import Scout, find_stories_now, register_queues
 
 NOW = datetime(2026, 12, 7, 16, 0, tzinfo=timezone.utc)
 STORIES = [
@@ -78,7 +78,7 @@ scout = Scout.ref("crashy")
 if sys.argv[1] == "begin":
     brief = {"name": "x", "interest": "x", "skip": [], "queries": ["x"]}
     scout.state.set("brief", brief)
-    start_check(scout, NOW)
+    find_stories_now(scout, NOW)
 
 deadline = time.time() + 30
 while time.time() < deadline:
