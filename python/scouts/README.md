@@ -2,18 +2,18 @@
 
 Scouts are always-on agents that watch Hacker News for you, built with DBOS durable objects.
 
-Define a topic to search for, and a scout checks Hacker News on your schedule, reads discussions, and updates you on relevant new posts and comments.
+Define a topic to search for, and a scout periodically checks Hacker News, reads discussions, and updates you on relevant new posts.
 You can chat with a scout to change what it looks for.
 
 <img width="1894" height="946" alt="A scout's reports on AI agents, with a chat message asking it to skip product launches" src="https://github.com/user-attachments/assets/7b040754-8015-4455-8cec-e5e8be4b7798" />
 
 ## How it Works
 
-Because scouts run forever, they're implemented as **durable objects**.
+Because scouts live indefinitely and need to remember what they've found, they're implemented as **durable objects**.
 You can think of durable objects like normal programming objects: they have variables (state) and methods. However, in a durable object:
 
-- **State** is keys and values stored in Postgres. For scouts, this state includes the keywords the scout searches for and the history of stories it found.
-- **Methods** are durable workflows.
+- **State** is keys and values stored in your database. For scouts, this state includes the keywords the scout searches for and the history of stories it found.
+- **Methods** are durable workflows, so if a scout is interrupted, it recovers from its last completed step.
 
 Here's the interface (methods) of the scout object:
 
@@ -45,12 +45,12 @@ class Scout(DurableObject):
 ```
 
 When you create a new scout, the application calls the `Scout.start` method, initializing a new scout object by setting its search terms, running an initial search, and creating a cron schedule that periodically runs `Scout.find_stories` to perform future searches.
-During normal operation, the scout is driven by the cron schedule: every so often `Scout.find_stories` runs, finds new stories, and records them for you to view.
+During normal operation, the scout is driven by the cron schedule: every so often it runs `Scout.find_stories` to find new stories and records them for you to view.
 
 Scouts are fully interactive: if you have questions about what the scout is finding, or want to change what's searched for, you can chat with the scout.
-Internally, this calls `Scout.on_message`, supplying the scout's state to a chat agent so it can answer your questions and even change the search terms or scout schedule with `Scout.edit`.
+Internally, this calls `Scout.on_message`, supplying the scout's state to a chat agent so it can answer your questions and even change the search terms.
 
-To ensure scout state remains consistent if it receives several messages at once, all workflows that edit scout state (such as `Scout.edit`, and some internal methods) go through a single "mailbox" queue, which is partitioned on scout ID with concurrency 1. This acts as a per-scout mutual exclusion lock, ensuring at most one method editing a particular scout's state can run at once.
+To ensure scout state remains consistent if it receives several messages at once, all workflows that edit scout state go through a single "mailbox" queue, which is partitioned on scout ID with concurrency 1. This acts as a per-scout mutual exclusion lock, ensuring at most one method editing a particular scout's state can run at once.
 
 
 ## Setup
