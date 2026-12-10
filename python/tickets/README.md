@@ -118,21 +118,14 @@ The card `4000 0000 0000 0002` is declined; any other card number is charged.
 
 [API.md](API.md) describes the backend's HTTP API.
 
-## The mailbox, compared
+## Load test
 
-Holds can also be sent through the event's mailbox, one at a time, as a classic actor would handle them: tick "Wait in the event's mailbox" before holding seats, or pass `"via": "mailbox"` to the API.
-
-`loadtest.py` sends a crowd of buyers at one event, and when the event is sold out, checks the tables for oversold seats, lost holds and double charges:
+`loadtest.py` sends a crowd of buyers at one event, then checks the tables for oversold seats, lost holds and double charges:
 
 ```bash
 uv run python main.py &
-uv run python loadtest.py --holds-only                # holds called directly
-uv run python loadtest.py --holds-only --via mailbox  # holds wait in the mailbox
+uv run python loadtest.py
 ```
-
-With 100 buyers, on a laptop, holds called directly were granted about three times as fast as holds that waited in the mailbox (about 20 a second against 7), and each one waited a third as long (a median of 2.8 seconds against 8.4).
-The mailbox's queue polls every 20 ms, and the requests waiting on it check for their results as often, so little of that difference is time spent between polls.
-Called directly, the single Python process is what limits the rate, not Postgres; uncontended, a hold takes about 45 ms.
 
 ## Tests
 

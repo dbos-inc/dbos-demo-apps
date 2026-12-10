@@ -47,9 +47,7 @@ REFUNDS = "tickets-refunds"
 
 
 def register_queues() -> None:
-    # A queue that runs one workflow at a time starts at most one each time it polls, so the
-    # mailbox polls often: otherwise its holds would mostly be waiting for the next poll
-    DBOS.register_queue(LIFECYCLE, partition_concurrency=1, polling_interval_sec=0.02)
+    DBOS.register_queue(LIFECYCLE, partition_concurrency=1, polling_interval_sec=0.1)
     DBOS.register_queue(CHECKOUT, partition_concurrency=1, polling_interval_sec=0.1)
     DBOS.register_queue(REFUNDS, worker_concurrency=10, polling_interval_sec=0.2)
 

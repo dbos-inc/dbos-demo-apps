@@ -2,7 +2,7 @@ import os
 from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from typing import Annotated, Any, AsyncIterator, Literal, Optional
+from typing import Annotated, Any, AsyncIterator, Optional
 
 import anyio
 import uvicorn
@@ -73,7 +73,6 @@ class NewHold(BaseModel):
         default=None, min_length=1, max_length=10
     )
     count: Optional[int] = Field(default=None, ge=1, le=10)
-    via: Literal["direct", "mailbox"] = "direct"
 
     @model_validator(mode="after")
     def seats_or_count(self) -> "NewHold":
@@ -110,7 +109,7 @@ def result_of(handle: WorkflowHandle[Any]) -> Any:
 
     async def wait() -> Any:
         waiting = await DBOS.retrieve_workflow_async(handle.workflow_id)
-        return await waiting.get_result(polling_interval_sec=0.02)
+        return await waiting.get_result(polling_interval_sec=0.1)
 
     return anyio.from_thread.run(wait)
 
@@ -188,14 +187,8 @@ def sales(event_id: str) -> dict[str, Any]:
 @app.post("/api/events/{event_id}/holds", status_code=201)
 def hold_seats(event_id: str, body: NewHold) -> dict[str, Any]:
     event = find_event(event_id)
-    if body.via == "mailbox":
-        # For comparison: the same method, but waiting its turn in the event's mailbox
-        result = result_of(
-            in_mailbox(event.hold, body.customer, body.seats, body.count)
-        )
-    else:
-        # Called directly, so it runs right away, alongside every other buyer's hold
-        result = event.hold(body.customer, body.seats, body.count)
+    # Called directly, so it runs right away, alongside every other buyer's hold
+    result = event.hold(body.customer, body.seats, body.count)
     if "refused" in result:
         raise HTTPException(409, result["refused"])
     return result["hold"]

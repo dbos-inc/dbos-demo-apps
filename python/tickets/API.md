@@ -131,7 +131,6 @@ interface NewHold {
   customer: string;            // 1..40 chars
   seats?: string[] | null;     // these seats...
   count?: number | null;       // ...or this many best available (1..10)
-  via?: "direct" | "mailbox";  // "mailbox" routes the hold through the event's mailbox, for comparison
 }
 
 interface CheckoutResult {

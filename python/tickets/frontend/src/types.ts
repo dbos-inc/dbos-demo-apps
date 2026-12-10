@@ -96,7 +96,6 @@ export interface NewHold {
   customer: string;
   seats?: string[] | null;
   count?: number | null;
-  via?: 'direct' | 'mailbox';
 }
 
 export type Outcome =

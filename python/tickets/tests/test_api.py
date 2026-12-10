@@ -56,10 +56,9 @@ def test_a_sale(dbos: None) -> None:
         h["id"] for h in client.get(holds, params={"customer": "ada"}).json()["holds"]
     ] == [hold["id"]]
 
-    # Holds can also wait their turn in the event's mailbox
-    mailbox = client.post(holds, json={"customer": "bob", "count": 2, "via": "mailbox"})
-    assert mailbox.status_code == 201
-    assert mailbox.json()["seats"] == ["A-3", "A-4"]
+    best = client.post(holds, json={"customer": "bob", "count": 2})
+    assert best.status_code == 201
+    assert best.json()["seats"] == ["A-3", "A-4"]
 
     detail = client.get(f"/api/events/{event['id']}").json()
     seats = {s["id"]: s for s in detail["seats"]}
@@ -80,7 +79,7 @@ def test_a_sale(dbos: None) -> None:
     assert len(client.get(f"/api/events/{event['id']}/sales").json()["payments"]) == 1
 
     declined = client.post(
-        f"/api/holds/{mailbox.json()['id']}/checkout", json={"card": DECLINED_CARD}
+        f"/api/holds/{best.json()['id']}/checkout", json={"card": DECLINED_CARD}
     )
     assert declined.json()["outcome"] == "declined"
 

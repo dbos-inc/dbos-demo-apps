@@ -31,8 +31,6 @@ export function SeatsTab({ event, customer, onHeld }: Props) {
   const [holding, setHolding] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [viaMailbox, setViaMailbox] = useState(false);
-  const [took, setTook] = useState<string | null>(null);
 
   const available = useMemo(
     () => new Set(event.seats.filter((s) => s.status === 'available').map((s) => s.id)),
@@ -67,16 +65,8 @@ export function SeatsTab({ event, customer, onHeld }: Props) {
     setHolding(true);
     setRefusal(null);
     setNote(null);
-    setTook(null);
-    const via = viaMailbox ? 'mailbox' : 'direct';
-    const started = performance.now();
     try {
-      const created = await api.hold(event.id, { customer, ...body, via });
-      const ms = Math.round(performance.now() - started);
-      setTook(
-        `Held ${seatList(created.seats)} in ${ms} ms` +
-          (via === 'mailbox' ? ", after waiting in the event's mailbox." : ', called directly.'),
-      );
+      const created = await api.hold(event.id, { customer, ...body });
       setSelected([]);
       onHeld(created);
     } catch (e) {
@@ -143,16 +133,7 @@ export function SeatsTab({ event, customer, onHeld }: Props) {
               Hold best {best}
             </button>
           </div>
-          <label className="inline mailbox">
-            <input
-              type="checkbox"
-              checked={viaMailbox}
-              onChange={(e) => setViaMailbox(e.target.checked)}
-            />
-            Wait in the event's mailbox, one hold at a time, like a classic actor
-          </label>
           {note && <p className="hint">{note}</p>}
-          {took && !note && <p className="hint">{took}</p>}
           {refusal && (
             <p className="refusal" role="alert">
               <strong>Refused.</strong> {refusal}
@@ -162,8 +143,7 @@ export function SeatsTab({ event, customer, onHeld }: Props) {
       )}
       <p className="caption">
         Holds run concurrently, many at once. Each takes row locks on its seats in Postgres, so
-        two buyers can never hold the same seat: the second one is refused. Through the mailbox,
-        holds wait in line instead, one at a time per event.
+        two buyers can never hold the same seat: the second one is refused.
       </p>
     </div>
   );

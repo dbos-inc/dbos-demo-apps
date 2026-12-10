@@ -4,10 +4,10 @@ Each buyer holds a few of the best seats left, then checks out, has their card d
 gives the seats back, or walks away and lets the hold expire. When the event is sold out,
 the script waits for the last holds to expire and checks the box office's tables.
 
-    uv run python loadtest.py                 # holds run concurrently
-    uv run python loadtest.py --via mailbox   # holds wait in the event's mailbox, one at a time
+Run it against a running app:
 
-Run it against a running app (uv run python main.py).
+    uv run python main.py &
+    uv run python loadtest.py
 """
 
 import argparse
@@ -33,7 +33,6 @@ CHARGED = "4242 4242 4242 4242"
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--url", default="http://127.0.0.1:8000")
-    parser.add_argument("--via", choices=["direct", "mailbox"], default="direct")
     parser.add_argument("--buyers", type=int, default=100, help="buyers at once")
     parser.add_argument("--rows", type=int, default=20)
     parser.add_argument("--seats-per-row", type=int, default=25)
@@ -50,7 +49,7 @@ def main() -> None:
     event = client.post(
         "/api/events",
         json={
-            "name": f"Load test ({args.via})",
+            "name": "Load test",
             "venue": "Test Arena",
             "starts_at": (now + timedelta(days=30)).isoformat(),
             "row_count": args.rows,
@@ -64,9 +63,7 @@ def main() -> None:
     ).json()
     event_id = event["id"]
     seats = args.rows * args.seats_per_row
-    print(
-        f"Event {event_id}: {seats} seats, {args.buyers} buyers, holds via {args.via}"
-    )
+    print(f"Event {event_id}: {seats} seats, {args.buyers} buyers")
 
     stats = Stats()
     sold_out = threading.Event()
@@ -130,7 +127,7 @@ def buyer(
             t = time.monotonic()
             r = client.post(
                 f"/api/events/{event_id}/holds",
-                json={"customer": name, "count": rng.randint(1, 4), "via": args.via},
+                json={"customer": name, "count": rng.randint(1, 4)},
             )
             if r.status_code == 409:
                 reason = r.json()["detail"]["reason"]

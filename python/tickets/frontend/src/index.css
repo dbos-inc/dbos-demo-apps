@@ -707,11 +707,6 @@ label.inline {
   font-size: 14px;
 }
 
-label.inline.mailbox {
-  color: var(--soft);
-  font-size: 13px;
-}
-
 label.inline select {
   width: auto;
   margin: 0;
