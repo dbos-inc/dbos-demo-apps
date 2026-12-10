@@ -29,7 +29,7 @@ def test_crash_during_checkout(dbos: None) -> None:
     assert hold_status(hold["id"]) == "paying"
     charges = sql("SELECT id, refunded FROM provider.charges")
     assert len(charges) == 1
-    assert sql("SELECT count(*) FROM tickets.tickets")[0][0] == 0
+    assert sql("SELECT count(*) FROM box_office.tickets")[0][0] == 0
 
     # Starting the app again finishes the checkout, without charging the card again
     configure_dbos()
@@ -37,8 +37,8 @@ def test_crash_during_checkout(dbos: None) -> None:
     checkout = DBOS.retrieve_workflow(f"checkout-{hold['id']}")
     assert checkout.get_result() == "purchased"
     assert sql("SELECT id, refunded FROM provider.charges") == charges
-    assert sql("SELECT charge_id FROM tickets.payments") == [(charges[0].id,)]
-    assert sql("SELECT seat_id FROM tickets.tickets ORDER BY seat_id") == [
+    assert sql("SELECT charge_id FROM box_office.payments") == [(charges[0].id,)]
+    assert sql("SELECT seat_id FROM box_office.tickets ORDER BY seat_id") == [
         ("A-1",),
         ("A-2",),
     ]

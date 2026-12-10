@@ -1,7 +1,7 @@
 #!/bin/bash
 # Launch the Box Office backend and frontend. Press Ctrl+C to stop both.
 # The backend needs Postgres: set DBOS_DATABASE_URL, or it uses
-# postgresql+psycopg://postgres:dbos@localhost:5432/tickets
+# postgresql+psycopg://postgres:dbos@localhost:5432/box_office
 
 cd "$(dirname "$0")" || exit 1
 

@@ -1,5 +1,5 @@
 [project]
-name = "tickets"
+name = "box-office"
 version = "0.1.0"
 description = "An event box office built with DBOS durable objects"
 readme = "README.md"

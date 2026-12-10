@@ -1,11 +1,11 @@
-name: CI for Python Tickets
+name: CI for Python Box Office
 
 on:
   push:
     branches: [ "main" ]
     paths:
-        - 'python/tickets/**'
-        - '.github/workflows/python-tickets.yml'
+        - 'python/box-office/**'
+        - '.github/workflows/python-box-office.yml'
   pull_request:
     types:
       - ready_for_review
@@ -13,8 +13,8 @@ on:
       - reopened
       - synchronize
     paths:
-      - 'python/tickets/**'
-      - '.github/workflows/python-tickets.yml'
+      - 'python/box-office/**'
+      - '.github/workflows/python-box-office.yml'
   workflow_dispatch:
 
 jobs:
@@ -46,13 +46,13 @@ jobs:
 
       - name: Install Dependencies
         run: uv sync
-        working-directory: python/tickets
+        working-directory: python/box-office
 
       - name: Run Unit Tests
         run: uv run pytest
-        working-directory: python/tickets
+        working-directory: python/box-office
         env:
-          DBOS_TEST_DATABASE_URL: postgresql+psycopg://postgres:dbos@localhost:5432/tickets_test
+          DBOS_TEST_DATABASE_URL: postgresql+psycopg://postgres:dbos@localhost:5432/box_office_test
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -61,4 +61,4 @@ jobs:
 
       - name: Build Frontend
         run: npm ci && npm run build
-        working-directory: python/tickets/frontend
+        working-directory: python/box-office/frontend

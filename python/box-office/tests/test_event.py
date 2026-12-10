@@ -40,25 +40,26 @@ def new_event(**spec: Any) -> Event:
 
 
 def status(event: Event) -> str:
-    return sql("SELECT status FROM tickets.events WHERE id = :id", id=event.object_id)[
-        0
-    ][0]
+    return sql(
+        "SELECT status FROM box_office.events WHERE id = :id", id=event.object_id
+    )[0][0]
 
 
 def seats(event: Event) -> dict[str, str]:
     rows = sql(
-        "SELECT id, status FROM tickets.seats WHERE event_id = :id", id=event.object_id
+        "SELECT id, status FROM box_office.seats WHERE event_id = :id",
+        id=event.object_id,
     )
     return dict(rows)
 
 
 def hold_status(hold_id: str) -> str:
-    return sql("SELECT status FROM tickets.holds WHERE id = :id", id=hold_id)[0][0]
+    return sql("SELECT status FROM box_office.holds WHERE id = :id", id=hold_id)[0][0]
 
 
 def allowance(event: Event, customer: str) -> int:
     rows = sql(
-        "SELECT seats FROM tickets.allocations WHERE event_id = :id AND customer = :c",
+        "SELECT seats FROM box_office.allocations WHERE event_id = :id AND customer = :c",
         id=event.object_id,
         c=customer,
     )
@@ -90,7 +91,7 @@ def test_hold_and_buy(dbos: None) -> None:
     assert checkout(event, hold["id"]) == "purchased"
     assert seats(event)["A-1"] == seats(event)["A-2"] == "sold"
     assert sql(
-        "SELECT seat_id FROM tickets.tickets WHERE payment_id = :p ORDER BY seat_id",
+        "SELECT seat_id FROM box_office.tickets WHERE payment_id = :p ORDER BY seat_id",
         p=f"checkout-{hold['id']}",
     ) == [("A-1",), ("A-2",)]
     # Checking out again runs nothing: it's the same workflow, with the same outcome
@@ -191,7 +192,9 @@ def test_best_available_waits_for_locked_seats(dbos: None) -> None:
     event = new_event(row_count=1, seats_per_row=2)
     # Another buyer has one of the last two seats locked, but doesn't end up taking it
     with ThreadPoolExecutor(1) as pool, ds.engine.connect() as other:
-        other.exec_driver_sql("SELECT 1 FROM tickets.seats WHERE id = 'A-2' FOR UPDATE")
+        other.exec_driver_sql(
+            "SELECT 1 FROM box_office.seats WHERE id = 'A-2' FOR UPDATE"
+        )
         holding = pool.submit(event.hold, "ada", None, 2)
         time.sleep(1)
         refused_early = holding.done()
@@ -229,8 +232,8 @@ def test_cancel_refunds_everyone(dbos: None) -> None:
     assert in_mailbox(event.cancel).get_result() == 2
     assert status(event) == "cancelled"
     assert hold_status(waiting["id"]) == "cancelled"
-    assert sql("SELECT DISTINCT status FROM tickets.payments") == [("refunded",)]
-    assert sql("SELECT DISTINCT status FROM tickets.tickets") == [("refunded",)]
+    assert sql("SELECT DISTINCT status FROM box_office.payments") == [("refunded",)]
+    assert sql("SELECT DISTINCT status FROM box_office.tickets") == [("refunded",)]
     assert sql("SELECT DISTINCT refunded FROM provider.charges") == [(True,)]
     assert event.hold("dee", None, 1)["refused"]["reason"] == "not_on_sale"
 
@@ -244,7 +247,7 @@ def test_cancel_during_checkout(dbos: None) -> None:
     in_mailbox(event.cancel).get_result()
     assert paying.get_result() == "cancelled"
     assert hold_status(hold["id"]) == "cancelled"
-    assert sql("SELECT count(*) FROM tickets.tickets")[0][0] == 0
+    assert sql("SELECT count(*) FROM box_office.tickets")[0][0] == 0
     eventually(lambda: sql("SELECT refunded FROM provider.charges") == [(True,)])
     assert set(seats(event).values()) == {"available"}
 
@@ -306,14 +309,14 @@ def test_cancel_again_retries_refunds(
     monkeypatch.setattr(event_module, "refund_charge", refund_unless_failing)
     with pytest.raises(TimeoutError):
         in_mailbox(event.cancel).get_result()
-    payment_status = "SELECT status FROM tickets.payments WHERE id = :id"
+    payment_status = "SELECT status FROM box_office.payments WHERE id = :id"
     assert sql(payment_status, id=checkout_id) == [("charged",)]
     # The other refund may still be running
-    count = "SELECT count(*) FROM tickets.payments WHERE status = 'refunded'"
+    count = "SELECT count(*) FROM box_office.payments WHERE status = 'refunded'"
     eventually(lambda: sql(count) == [(1,)])
 
     failing = ""
     # Only the payment that's left is refunded
     assert in_mailbox(event.cancel).get_result() == 1
-    assert sql("SELECT DISTINCT status FROM tickets.payments") == [("refunded",)]
+    assert sql("SELECT DISTINCT status FROM box_office.payments") == [("refunded",)]
     assert sql("SELECT DISTINCT refunded FROM provider.charges") == [(True,)]

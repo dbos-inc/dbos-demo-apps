@@ -23,7 +23,7 @@ import httpx
 import sqlalchemy as sa
 
 DATABASE_URL = os.environ.get(
-    "DBOS_DATABASE_URL", "postgresql+psycopg://postgres:dbos@localhost:5432/tickets"
+    "DBOS_DATABASE_URL", "postgresql+psycopg://postgres:dbos@localhost:5432/box_office"
 )
 
 DECLINED = "4000 0000 0000 0002"
@@ -171,24 +171,24 @@ def check(event_id: str) -> None:
     engine = sa.create_engine(DATABASE_URL)
     checks = {
         "every seat is sold, or available again": """
-            SELECT count(*) FROM tickets.seats WHERE event_id = :e AND status = 'held'""",
+            SELECT count(*) FROM box_office.seats WHERE event_id = :e AND status = 'held'""",
         "no seat has two valid tickets": """
-            SELECT count(*) FROM (SELECT seat_id FROM tickets.tickets
+            SELECT count(*) FROM (SELECT seat_id FROM box_office.tickets
                 WHERE event_id = :e AND status = 'valid' GROUP BY seat_id HAVING count(*) > 1) d""",
         "every sold seat has exactly one valid ticket": """
-            SELECT count(*) FROM tickets.seats s WHERE s.event_id = :e AND s.status = 'sold'
-                AND (SELECT count(*) FROM tickets.tickets t WHERE t.event_id = s.event_id
+            SELECT count(*) FROM box_office.seats s WHERE s.event_id = :e AND s.status = 'sold'
+                AND (SELECT count(*) FROM box_office.tickets t WHERE t.event_id = s.event_id
                      AND t.seat_id = s.id AND t.status = 'valid') <> 1""",
         "every valid ticket's seat is sold": """
-            SELECT count(*) FROM tickets.tickets t JOIN tickets.seats s
+            SELECT count(*) FROM box_office.tickets t JOIN box_office.seats s
                 ON s.event_id = t.event_id AND s.id = t.seat_id
             WHERE t.event_id = :e AND t.status = 'valid' AND s.status <> 'sold'""",
         "every payment issued one ticket per seat it paid for": """
-            SELECT count(*) FROM tickets.payments p JOIN tickets.holds h ON h.id = p.hold_id
+            SELECT count(*) FROM box_office.payments p JOIN box_office.holds h ON h.id = p.hold_id
             WHERE p.event_id = :e AND cardinality(h.seats) <>
-                (SELECT count(*) FROM tickets.tickets t WHERE t.payment_id = p.id)""",
+                (SELECT count(*) FROM box_office.tickets t WHERE t.payment_id = p.id)""",
         "every payment's charge is at the provider, for the same amount": """
-            SELECT count(*) FROM tickets.payments p
+            SELECT count(*) FROM box_office.payments p
             WHERE p.event_id = :e AND NOT EXISTS (SELECT 1 FROM provider.charges c
                 WHERE c.id = p.charge_id AND c.customer = p.customer
                   AND c.amount_cents = p.amount_cents
@@ -197,14 +197,14 @@ def check(event_id: str) -> None:
         "no customer was charged twice, or for nothing": """
             SELECT count(*) FROM provider.charges c
             WHERE c.customer LIKE :e || '-buyer-%' AND NOT c.refunded AND NOT EXISTS (
-                SELECT 1 FROM tickets.payments p WHERE p.charge_id = c.id)""",
+                SELECT 1 FROM box_office.payments p WHERE p.charge_id = c.id)""",
         "no customer's allowance disagrees with their seats": """
-            SELECT count(*) FROM tickets.allocations a WHERE a.event_id = :e AND a.seats <>
-                (SELECT coalesce(sum(cardinality(h.seats)), 0) FROM tickets.holds h
+            SELECT count(*) FROM box_office.allocations a WHERE a.event_id = :e AND a.seats <>
+                (SELECT coalesce(sum(cardinality(h.seats)), 0) FROM box_office.holds h
                  WHERE h.event_id = a.event_id AND h.customer = a.customer
                    AND h.status IN ('held', 'paying', 'purchased'))""",
         "no customer has more than the limit": """
-            SELECT count(*) FROM tickets.allocations a JOIN tickets.events e ON e.id = a.event_id
+            SELECT count(*) FROM box_office.allocations a JOIN box_office.events e ON e.id = a.event_id
             WHERE a.event_id = :e AND a.seats > e.per_customer_limit""",
     }
     failed = 0
@@ -218,7 +218,7 @@ def check(event_id: str) -> None:
             failed += bad != 0
         sold = c.execute(
             sa.text(
-                "SELECT count(*) FROM tickets.tickets WHERE event_id = :e AND status = 'valid'"
+                "SELECT count(*) FROM box_office.tickets WHERE event_id = :e AND status = 'valid'"
             ),
             {"e": event_id},
         ).scalar_one()

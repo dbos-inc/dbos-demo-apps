@@ -99,11 +99,11 @@ A bought hold's expiry stays there until its time comes, and then finds nothing 
 ## Setup
 
 You need [uv](https://docs.astral.sh/uv/), [Node.js](https://nodejs.org/), and Postgres.
-The app uses `postgresql+psycopg://postgres:dbos@localhost:5432/tickets` unless you set `DBOS_DATABASE_URL`, and creates the database if it doesn't exist.
+The app uses `postgresql+psycopg://postgres:dbos@localhost:5432/box_office` unless you set `DBOS_DATABASE_URL`, and creates the database if it doesn't exist.
 To start Postgres in Docker:
 
 ```bash
-docker run -d --name tickets-db -e POSTGRES_PASSWORD=dbos -p 5432:5432 postgres:16
+docker run -d --name box-office-db -e POSTGRES_PASSWORD=dbos -p 5432:5432 postgres:16
 ```
 
 Then launch the backend and frontend:
@@ -136,6 +136,6 @@ uv run python loadtest.py
 The tests need Postgres:
 
 ```bash
-export DBOS_TEST_DATABASE_URL=postgresql+psycopg://postgres:dbos@localhost:5432/tickets_test
+export DBOS_TEST_DATABASE_URL=postgresql+psycopg://postgres:dbos@localhost:5432/box_office_test
 uv run pytest
 ```

@@ -14,7 +14,7 @@ _SUMMARY = """
            count(*) FILTER (WHERE s.status = 'available') AS available,
            count(*) FILTER (WHERE s.status = 'held') AS held,
            count(*) FILTER (WHERE s.status = 'sold') AS sold
-    FROM tickets.events e LEFT JOIN tickets.seats s ON s.event_id = e.id
+    FROM box_office.events e LEFT JOIN box_office.seats s ON s.event_id = e.id
 """
 
 
@@ -40,13 +40,13 @@ def _hold(row: Any) -> dict[str, Any]:
 _HOLD = """
     SELECT h.id, h.event_id, h.customer, h.seats, h.status, h.created_at, h.expires_at,
            cardinality(h.seats) * e.price_cents AS amount_cents
-    FROM tickets.holds h JOIN tickets.events e ON e.id = h.event_id
+    FROM box_office.holds h JOIN box_office.events e ON e.id = h.event_id
 """
 
 _TICKET = """
     SELECT t.id, t.event_id, e.name AS event_name, t.seat_id AS seat, t.customer, t.status,
            t.created_at
-    FROM tickets.tickets t JOIN tickets.events e ON e.id = t.event_id
+    FROM box_office.tickets t JOIN box_office.events e ON e.id = t.event_id
 """
 
 
@@ -75,7 +75,7 @@ def get_event(event_id: str, with_seats: bool = True) -> Optional[dict[str, Any]
         seats = s.execute(
             sa.text("""
                 SELECT s.id, s.row_label AS row, s.number, s.status, h.customer
-                FROM tickets.seats s LEFT JOIN tickets.holds h ON h.id = s.hold_id
+                FROM box_office.seats s LEFT JOIN box_office.holds h ON h.id = s.hold_id
                 WHERE s.event_id = :id ORDER BY s.row_index, s.number
                 """),
             {"id": event_id},
@@ -115,7 +115,7 @@ def open_holds(event_id: str, customer: str) -> list[dict[str, Any]]:
 def hold_tickets(hold_id: str) -> list[dict[str, Any]]:
     rows = ds.sql_session().execute(
         sa.text(
-            _TICKET + " JOIN tickets.payments p ON p.id = t.payment_id "
+            _TICKET + " JOIN box_office.payments p ON p.id = t.payment_id "
             "WHERE p.hold_id = :hold ORDER BY t.seat_id"
         ),
         {"hold": hold_id},
@@ -141,7 +141,7 @@ def event_sales(event_id: str) -> list[dict[str, Any]]:
         sa.text("""
             SELECT p.id, p.customer, h.seats, p.amount_cents, p.status, p.created_at,
                    p.refunded_at
-            FROM tickets.payments p JOIN tickets.holds h ON h.id = p.hold_id
+            FROM box_office.payments p JOIN box_office.holds h ON h.id = p.hold_id
             WHERE p.event_id = :id ORDER BY p.created_at DESC LIMIT 50
             """),
         {"id": event_id},

@@ -8,7 +8,7 @@ import pytest
 # test database before anything imports db.py, which connects when it's imported.
 TEST_DATABASE_URL = os.environ.get(
     "DBOS_TEST_DATABASE_URL",
-    "postgresql+psycopg://postgres:dbos@localhost:5432/tickets_test",
+    "postgresql+psycopg://postgres:dbos@localhost:5432/box_office_test",
 )
 os.environ["DBOS_DATABASE_URL"] = TEST_DATABASE_URL
 
@@ -19,14 +19,14 @@ from db import ds  # noqa: E402
 from event import register_queues  # noqa: E402
 
 TABLES = (
-    "tickets.tickets, tickets.payments, tickets.allocations, tickets.holds, "
-    "tickets.seats, tickets.events, provider.charges, provider.cards"
+    "box_office.tickets, box_office.payments, box_office.allocations, box_office.holds, "
+    "box_office.seats, box_office.events, provider.charges, provider.cards"
 )
 
 
 def configure_dbos() -> None:
     config: DBOSConfig = {
-        "name": "tickets",
+        "name": "box-office",
         "system_database_url": TEST_DATABASE_URL,
         "application_version": "0.1.0",
     }

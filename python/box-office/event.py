@@ -39,11 +39,11 @@ from db import ds
 from payments import charge_card, refund_charge
 
 # One lifecycle change at a time per event: the event's mailbox
-LIFECYCLE = "tickets-lifecycle"
+LIFECYCLE = "box-office-lifecycle"
 # One checkout, give-back or expiry at a time per hold
-CHECKOUT = "tickets-checkout"
+CHECKOUT = "box-office-checkout"
 # Refunds, several at a time
-REFUNDS = "tickets-refunds"
+REFUNDS = "box-office-refunds"
 
 
 def register_queues() -> None:
@@ -120,7 +120,7 @@ def _give_back(event_id: str, hold_id: str, status: str) -> None:
     hold = (
         s.execute(
             sa.text(
-                "UPDATE tickets.holds SET status = :status WHERE id = :hold "
+                "UPDATE box_office.holds SET status = :status WHERE id = :hold "
                 "RETURNING customer, cardinality(seats) AS n"
             ),
             {"hold": hold_id, "status": status},
@@ -130,14 +130,14 @@ def _give_back(event_id: str, hold_id: str, status: str) -> None:
     )
     s.execute(
         sa.text(
-            "UPDATE tickets.seats SET status = 'available', hold_id = NULL "
+            "UPDATE box_office.seats SET status = 'available', hold_id = NULL "
             "WHERE hold_id = :hold AND status = 'held'"
         ),
         {"hold": hold_id},
     )
     s.execute(
         sa.text(
-            "UPDATE tickets.allocations SET seats = seats - :n "
+            "UPDATE box_office.allocations SET seats = seats - :n "
             "WHERE event_id = :event AND customer = :customer"
         ),
         {"event": event_id, "customer": hold["customer"], "n": hold["n"]},
@@ -261,7 +261,7 @@ class Event(DurableObject):
         on_sale = opens_at is not None and opens_at <= now
         s.execute(
             sa.text("""
-                INSERT INTO tickets.events (id, name, venue, starts_at, status, price_cents,
+                INSERT INTO box_office.events (id, name, venue, starts_at, status, price_cents,
                     row_count, seats_per_row, hold_seconds, per_customer_limit, opens_at, closes_at)
                 VALUES (:id, :name, :venue, :starts_at, :status, :price_cents, :row_count,
                     :seats_per_row, :hold_seconds, :per_customer_limit, :opens_at, :closes_at)
@@ -270,7 +270,7 @@ class Event(DurableObject):
         )
         s.execute(
             sa.text("""
-                INSERT INTO tickets.seats (event_id, id, row_label, row_index, number, status)
+                INSERT INTO box_office.seats (event_id, id, row_label, row_index, number, status)
                 SELECT :id, chr(64 + r) || '-' || n, chr(64 + r), r, n, 'available'
                 FROM generate_series(1, :row_count) AS r, generate_series(1, :seats_per_row) AS n
                 """),
@@ -301,7 +301,7 @@ class Event(DurableObject):
     def _set_status(self, from_status: str, to_status: str) -> None:
         ds.sql_session().execute(
             sa.text(
-                "UPDATE tickets.events SET status = :to WHERE id = :id AND status = :from"
+                "UPDATE box_office.events SET status = :to WHERE id = :id AND status = :from"
             ),
             {"id": self.object_id, "from": from_status, "to": to_status},
         )
@@ -311,12 +311,12 @@ class Event(DurableObject):
         s = ds.sql_session()
         # Waits for holds and checkouts reading the event to commit; after this, they see it cancelled
         s.execute(
-            sa.text("UPDATE tickets.events SET status = 'cancelled' WHERE id = :id"),
+            sa.text("UPDATE box_office.events SET status = 'cancelled' WHERE id = :id"),
             {"id": self.object_id},
         )
         waiting = s.execute(
             sa.text(
-                "SELECT id FROM tickets.holds WHERE event_id = :id AND status = 'held' FOR UPDATE"
+                "SELECT id FROM box_office.holds WHERE event_id = :id AND status = 'held' FOR UPDATE"
             ),
             {"id": self.object_id},
         ).scalars()
@@ -325,7 +325,7 @@ class Event(DurableObject):
         return list(
             s.execute(
                 sa.text(
-                    "SELECT id FROM tickets.payments WHERE event_id = :id AND status = 'charged'"
+                    "SELECT id FROM box_office.payments WHERE event_id = :id AND status = 'charged'"
                 ),
                 {"id": self.object_id},
             ).scalars()
@@ -345,7 +345,7 @@ class Event(DurableObject):
             s.execute(
                 sa.text(
                     "SELECT status, hold_seconds, per_customer_limit, price_cents "
-                    "FROM tickets.events WHERE id = :id FOR SHARE"
+                    "FROM box_office.events WHERE id = :id FOR SHARE"
                 ),
                 {"id": self.object_id},
             )
@@ -359,7 +359,7 @@ class Event(DurableObject):
         # The customer's allowance: one upsert both checks it and claims these seats
         allowed = s.execute(
             sa.text("""
-                INSERT INTO tickets.allocations AS a (event_id, customer, seats)
+                INSERT INTO box_office.allocations AS a (event_id, customer, seats)
                 VALUES (:id, :customer, :n)
                 ON CONFLICT (event_id, customer) DO UPDATE SET seats = a.seats + EXCLUDED.seats
                     WHERE a.seats + EXCLUDED.seats <= :limit
@@ -377,10 +377,10 @@ class Event(DurableObject):
             taken = s.execute(
                 sa.text("""
                     WITH picked AS (
-                        SELECT id FROM tickets.seats
+                        SELECT id FROM box_office.seats
                         WHERE event_id = :id AND id = ANY(:seats) AND status = 'available'
                         ORDER BY row_index, number FOR UPDATE)
-                    UPDATE tickets.seats s SET status = 'held', hold_id = :hold
+                    UPDATE box_office.seats s SET status = 'held', hold_id = :hold
                     FROM picked WHERE s.event_id = :id AND s.id = picked.id
                     RETURNING s.id, s.row_index, s.number
                     """),
@@ -401,10 +401,10 @@ class Event(DurableObject):
                 taken = s.execute(
                     sa.text(f"""
                         WITH picked AS (
-                            SELECT id FROM tickets.seats
+                            SELECT id FROM box_office.seats
                             WHERE event_id = :id AND status = 'available'
                             ORDER BY row_index, number LIMIT :n {locking})
-                        UPDATE tickets.seats s SET status = 'held', hold_id = :hold
+                        UPDATE box_office.seats s SET status = 'held', hold_id = :hold
                         FROM picked WHERE s.event_id = :id AND s.id = picked.id
                         RETURNING s.id, s.row_index, s.number
                         """),
@@ -423,7 +423,7 @@ class Event(DurableObject):
         hold = (
             s.execute(
                 sa.text("""
-                    INSERT INTO tickets.holds (id, event_id, customer, seats, status, expires_at)
+                    INSERT INTO box_office.holds (id, event_id, customer, seats, status, expires_at)
                     VALUES (:hold, :id, :customer, :seats, 'held',
                             clock_timestamp() + make_interval(secs => :hold_seconds))
                     RETURNING created_at, expires_at
@@ -468,7 +468,7 @@ class Event(DurableObject):
             .execute(
                 sa.text(
                     "SELECT greatest(0, extract(epoch FROM expires_at - clock_timestamp()))"
-                    "::float8 FROM tickets.holds WHERE id = :hold AND status = 'held'"
+                    "::float8 FROM box_office.holds WHERE id = :hold AND status = 'held'"
                 ),
                 {"hold": hold_id},
             )
@@ -481,7 +481,9 @@ class Event(DurableObject):
         current = (
             ds.sql_session()
             .execute(
-                sa.text("SELECT status FROM tickets.holds WHERE id = :hold FOR UPDATE"),
+                sa.text(
+                    "SELECT status FROM box_office.holds WHERE id = :hold FOR UPDATE"
+                ),
                 {"hold": hold_id},
             )
             .scalar_one_or_none()
@@ -504,7 +506,7 @@ class Event(DurableObject):
                     SELECT h.status, h.customer, cardinality(h.seats) AS n,
                            h.expires_at <= clock_timestamp() AS expired,
                            e.status AS event_status, e.price_cents
-                    FROM tickets.holds h JOIN tickets.events e ON e.id = h.event_id
+                    FROM box_office.holds h JOIN box_office.events e ON e.id = h.event_id
                     WHERE h.id = :hold FOR UPDATE OF h
                     """),
                 {"hold": hold_id},
@@ -523,7 +525,7 @@ class Event(DurableObject):
             _give_back(self.object_id, hold_id, outcome)
             return {"outcome": outcome}
         ds.sql_session().execute(
-            sa.text("UPDATE tickets.holds SET status = 'paying' WHERE id = :hold"),
+            sa.text("UPDATE box_office.holds SET status = 'paying' WHERE id = :hold"),
             {"hold": hold_id},
         )
         return {"customer": hold["customer"], "amount": hold["price_cents"] * hold["n"]}
@@ -536,7 +538,7 @@ class Event(DurableObject):
     def _issue_tickets(self, hold_id: str, payment_id: str, charge_id: str) -> str:
         s = ds.sql_session()
         event_status = s.execute(
-            sa.text("SELECT status FROM tickets.events WHERE id = :id FOR SHARE"),
+            sa.text("SELECT status FROM box_office.events WHERE id = :id FOR SHARE"),
             {"id": self.object_id},
         ).scalar_one()
         if event_status == "cancelled":
@@ -546,7 +548,7 @@ class Event(DurableObject):
             s.execute(
                 sa.text(
                     "SELECT h.customer, h.seats, cardinality(h.seats) * e.price_cents AS amount "
-                    "FROM tickets.holds h JOIN tickets.events e ON e.id = h.event_id "
+                    "FROM box_office.holds h JOIN box_office.events e ON e.id = h.event_id "
                     "WHERE h.id = :hold FOR UPDATE OF h"
                 ),
                 {"hold": hold_id},
@@ -565,25 +567,29 @@ class Event(DurableObject):
         }
         s.execute(
             sa.text(
-                "INSERT INTO tickets.payments (id, event_id, hold_id, customer, amount_cents, "
+                "INSERT INTO box_office.payments (id, event_id, hold_id, customer, amount_cents, "
                 "charge_id, status) VALUES (:payment, :id, :hold, :customer, :amount, :charge, 'charged')"
             ),
             params,
         )
         s.execute(
             sa.text(
-                "INSERT INTO tickets.tickets (id, event_id, seat_id, customer, payment_id, status) "
+                "INSERT INTO box_office.tickets (id, event_id, seat_id, customer, payment_id, status) "
                 "SELECT :payment || '-' || seat, :id, seat, :customer, :payment, 'valid' "
                 "FROM unnest(CAST(:seats AS text[])) AS seat"
             ),
             params,
         )
         s.execute(
-            sa.text("UPDATE tickets.seats SET status = 'sold' WHERE hold_id = :hold"),
+            sa.text(
+                "UPDATE box_office.seats SET status = 'sold' WHERE hold_id = :hold"
+            ),
             params,
         )
         s.execute(
-            sa.text("UPDATE tickets.holds SET status = 'purchased' WHERE id = :hold"),
+            sa.text(
+                "UPDATE box_office.holds SET status = 'purchased' WHERE id = :hold"
+            ),
             params,
         )
         return "purchased"
@@ -593,7 +599,7 @@ class Event(DurableObject):
         return (
             ds.sql_session()
             .execute(
-                sa.text("SELECT status FROM tickets.payments WHERE id = :payment"),
+                sa.text("SELECT status FROM box_office.payments WHERE id = :payment"),
                 {"payment": payment_id},
             )
             .scalar_one()
@@ -605,14 +611,14 @@ class Event(DurableObject):
         s = ds.sql_session()
         s.execute(
             sa.text(
-                "UPDATE tickets.payments SET status = 'refunded', refunded_at = clock_timestamp() "
+                "UPDATE box_office.payments SET status = 'refunded', refunded_at = clock_timestamp() "
                 "WHERE id = :payment"
             ),
             {"payment": payment_id},
         )
         s.execute(
             sa.text(
-                "UPDATE tickets.tickets SET status = 'refunded' WHERE payment_id = :payment"
+                "UPDATE box_office.tickets SET status = 'refunded' WHERE payment_id = :payment"
             ),
             {"payment": payment_id},
         )

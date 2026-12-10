@@ -237,7 +237,7 @@ def customer_tickets(customer: str) -> dict[str, Any]:
 
 def launch() -> None:
     config: DBOSConfig = {
-        "name": "tickets",
+        "name": "box-office",
         # Same database as the box office's tables, so their transactions can enqueue workflows
         "system_database_url": DATABASE_URL,
         "conductor_key": os.environ.get("DBOS_CONDUCTOR_KEY"),

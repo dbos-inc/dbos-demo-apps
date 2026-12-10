@@ -11,13 +11,13 @@ import sqlalchemy as sa
 from dbos import SQLAlchemyDatasource
 
 DATABASE_URL = os.environ.get(
-    "DBOS_DATABASE_URL", "postgresql+psycopg://postgres:dbos@localhost:5432/tickets"
+    "DBOS_DATABASE_URL", "postgresql+psycopg://postgres:dbos@localhost:5432/box_office"
 )
 
 SCHEMA = """
-CREATE SCHEMA IF NOT EXISTS tickets;
+CREATE SCHEMA IF NOT EXISTS box_office;
 
-CREATE TABLE IF NOT EXISTS tickets.events (
+CREATE TABLE IF NOT EXISTS box_office.events (
     id                  TEXT PRIMARY KEY,
     name                TEXT NOT NULL,
     venue               TEXT NOT NULL,
@@ -34,8 +34,8 @@ CREATE TABLE IF NOT EXISTS tickets.events (
 );
 
 -- A held or sold seat names the hold that took it.
-CREATE TABLE IF NOT EXISTS tickets.seats (
-    event_id    TEXT NOT NULL REFERENCES tickets.events (id),
+CREATE TABLE IF NOT EXISTS box_office.seats (
+    event_id    TEXT NOT NULL REFERENCES box_office.events (id),
     id          TEXT NOT NULL,
     row_label   TEXT NOT NULL,
     row_index   INT NOT NULL,
@@ -45,12 +45,12 @@ CREATE TABLE IF NOT EXISTS tickets.seats (
     PRIMARY KEY (event_id, id)
 );
 CREATE INDEX IF NOT EXISTS seats_available
-    ON tickets.seats (event_id, row_index, number) WHERE status = 'available';
-CREATE INDEX IF NOT EXISTS seats_by_hold ON tickets.seats (hold_id) WHERE hold_id IS NOT NULL;
+    ON box_office.seats (event_id, row_index, number) WHERE status = 'available';
+CREATE INDEX IF NOT EXISTS seats_by_hold ON box_office.seats (hold_id) WHERE hold_id IS NOT NULL;
 
-CREATE TABLE IF NOT EXISTS tickets.holds (
+CREATE TABLE IF NOT EXISTS box_office.holds (
     id          TEXT PRIMARY KEY,
-    event_id    TEXT NOT NULL REFERENCES tickets.events (id),
+    event_id    TEXT NOT NULL REFERENCES box_office.events (id),
     customer    TEXT NOT NULL,
     seats       TEXT[] NOT NULL,
     status      TEXT NOT NULL CHECK (status IN
@@ -58,20 +58,20 @@ CREATE TABLE IF NOT EXISTS tickets.holds (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     expires_at  TIMESTAMPTZ NOT NULL
 );
-CREATE INDEX IF NOT EXISTS holds_by_event ON tickets.holds (event_id, status);
+CREATE INDEX IF NOT EXISTS holds_by_event ON box_office.holds (event_id, status);
 
 -- Seats each customer holds or has bought, per event, so the limit is one atomic check.
-CREATE TABLE IF NOT EXISTS tickets.allocations (
-    event_id    TEXT NOT NULL REFERENCES tickets.events (id),
+CREATE TABLE IF NOT EXISTS box_office.allocations (
+    event_id    TEXT NOT NULL REFERENCES box_office.events (id),
     customer    TEXT NOT NULL,
     seats       INT NOT NULL CHECK (seats >= 0),
     PRIMARY KEY (event_id, customer)
 );
 
-CREATE TABLE IF NOT EXISTS tickets.payments (
+CREATE TABLE IF NOT EXISTS box_office.payments (
     id            TEXT PRIMARY KEY,
-    event_id      TEXT NOT NULL REFERENCES tickets.events (id),
-    hold_id       TEXT NOT NULL UNIQUE REFERENCES tickets.holds (id),
+    event_id      TEXT NOT NULL REFERENCES box_office.events (id),
+    hold_id       TEXT NOT NULL UNIQUE REFERENCES box_office.holds (id),
     customer      TEXT NOT NULL,
     amount_cents  INT NOT NULL,
     charge_id     TEXT NOT NULL,
@@ -80,19 +80,19 @@ CREATE TABLE IF NOT EXISTS tickets.payments (
     refunded_at   TIMESTAMPTZ
 );
 
-CREATE TABLE IF NOT EXISTS tickets.tickets (
+CREATE TABLE IF NOT EXISTS box_office.tickets (
     id          TEXT PRIMARY KEY,
-    event_id    TEXT NOT NULL REFERENCES tickets.events (id),
+    event_id    TEXT NOT NULL REFERENCES box_office.events (id),
     seat_id     TEXT NOT NULL,
     customer    TEXT NOT NULL,
-    payment_id  TEXT NOT NULL REFERENCES tickets.payments (id),
+    payment_id  TEXT NOT NULL REFERENCES box_office.payments (id),
     status      TEXT NOT NULL CHECK (status IN ('valid', 'refunded')),
     created_at  TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
 -- The last line of defense: no seat is ever sold twice.
 CREATE UNIQUE INDEX IF NOT EXISTS one_valid_ticket_per_seat
-    ON tickets.tickets (event_id, seat_id) WHERE status = 'valid';
-CREATE INDEX IF NOT EXISTS tickets_by_customer ON tickets.tickets (customer, created_at);
+    ON box_office.tickets (event_id, seat_id) WHERE status = 'valid';
+CREATE INDEX IF NOT EXISTS tickets_by_customer ON box_office.tickets (customer, created_at);
 
 -- Stands in for an external payment provider, which remembers cards and idempotency keys.
 CREATE SCHEMA IF NOT EXISTS provider;
@@ -135,7 +135,7 @@ def create_tables(database_url: str) -> None:
         with engine.begin() as c:
             # One process at a time, so concurrent starts don't race on CREATE IF NOT EXISTS
             c.execute(
-                sa.text("SELECT pg_advisory_xact_lock(hashtext('tickets.schema'))")
+                sa.text("SELECT pg_advisory_xact_lock(hashtext('box_office.schema'))")
             )
             c.exec_driver_sql(SCHEMA)
     finally:
