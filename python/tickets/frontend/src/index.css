@@ -85,7 +85,19 @@ button:disabled {
   cursor: default;
 }
 
-button.primary {
+a.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  text-decoration: none;
+}
+
+button.primary,
+a.button.primary {
   background: var(--brick);
   border-color: var(--brick);
   color: #fff;
@@ -270,6 +282,49 @@ button.link {
   }
 }
 
+.date-block {
+  flex: none;
+  width: 64px;
+  display: grid;
+  justify-items: center;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--soft);
+}
+
+.date-block span:first-child {
+  justify-self: stretch;
+  padding: 2px 0;
+  background: var(--brick);
+  color: #fff;
+  font-weight: 600;
+  text-align: center;
+}
+
+.date-block strong {
+  font-size: 24px;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.date-block span:last-child {
+  padding-bottom: 4px;
+}
+
+.sale.open {
+  color: var(--green);
+  font-weight: 600;
+}
+
+.sale.soon {
+  color: light-dark(#8a5a12, #e5b05a);
+  font-weight: 600;
+}
+
 /* Header */
 .topbar {
   flex: none;
@@ -285,9 +340,26 @@ button.link {
   gap: 4px;
 }
 
+.topbar h1,
 .nav-link {
-  background: none;
-  border-color: transparent;
+  white-space: nowrap;
+}
+
+.topbar h1 a {
+  text-decoration: none;
+}
+
+/* Backstage looks like a different place, so two windows are easy to tell apart */
+.backstage .topbar {
+  background: #2b2723;
+  border-color: #2b2723;
+  color: #f1eee9;
+}
+
+.nav-link {
+  padding: 6px 14px;
+  border-radius: 6px;
+  text-decoration: none;
 }
 
 .nav-link.current {
@@ -301,6 +373,14 @@ button.link {
   align-items: center;
   gap: 8px;
   white-space: nowrap;
+}
+
+.switch-area {
+  white-space: nowrap;
+}
+
+.backstage .switch-area {
+  margin-left: auto;
 }
 
 .who input {
@@ -333,14 +413,18 @@ button.link {
 }
 
 .event-link {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  text-decoration: none;
   width: 100%;
   min-height: 44px;
   display: grid;
   gap: 4px;
   padding: 8px 10px;
-  background: none;
-  border-color: transparent;
-  text-align: left;
+}
+
+.event-link:hover {
+  border-color: var(--ink);
 }
 
 .event-link.current {
@@ -368,6 +452,7 @@ button.link {
 }
 
 main {
+  flex: 1;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -387,6 +472,71 @@ main {
 
 .error {
   color: var(--accent);
+}
+
+/* The box office's events */
+.event-list {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: clamp(24px, 6vh, 56px) 24px 40px;
+  display: grid;
+  align-content: start;
+  gap: 18px;
+  overflow-y: auto;
+}
+
+.event-list h2 {
+  font-size: 30px;
+}
+
+.event-list ul {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.event-card {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 14px 18px 14px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  text-decoration: none;
+}
+
+.event-card:hover {
+  border-color: var(--ink);
+}
+
+.event-card-text {
+  flex: 1;
+  display: grid;
+  gap: 1px;
+}
+
+.event-card-text strong {
+  font-size: 18px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.event-card .price {
+  flex: none;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.event-card.over {
+  background: var(--tint);
+  color: var(--soft);
+}
+
+.event-card.over .date-block span:first-child {
+  background: var(--soft);
+  color: var(--panel);
 }
 
 /* Home */
@@ -410,8 +560,7 @@ main {
 }
 
 .home > p,
-.new-event > p,
-.tickets-view .lead {
+.new-event > p {
   color: var(--soft);
 }
 
@@ -422,7 +571,7 @@ main {
   font-size: 14px;
 }
 
-.home > .primary,
+.home > .button,
 .new-event > .primary {
   justify-self: start;
   min-height: 44px;
@@ -491,7 +640,7 @@ input[type='checkbox'] {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-columns: minmax(0, 1fr) 340px;
 }
 
 .event-main {
@@ -501,15 +650,15 @@ input[type='checkbox'] {
 }
 
 .event-head {
+  flex: none;
   display: flex;
-  justify-content: space-between;
-  align-items: end;
-  gap: 16px;
+  align-items: center;
+  gap: 18px;
   padding: 20px 28px 14px;
   border-bottom: 1px solid var(--line);
 }
 
-.event-head > div:first-child {
+.event-head > div {
   display: grid;
   gap: 3px;
   flex: 1;
@@ -526,34 +675,9 @@ input[type='checkbox'] {
   color: var(--soft);
 }
 
-.event-head .counts {
-  font-size: 14px;
-}
-
 .event-head .sales-bar {
   max-width: 360px;
   margin-top: 6px;
-}
-
-.tabs {
-  flex: none;
-  display: flex;
-  gap: 4px;
-  padding: 3px;
-  background: var(--tint);
-  border-radius: 8px;
-}
-
-.tabs button {
-  min-height: 32px;
-  background: none;
-  border-color: transparent;
-}
-
-.tabs button.current {
-  background: var(--panel);
-  border-color: var(--line);
-  font-weight: 600;
 }
 
 .event-body {
@@ -564,10 +688,13 @@ input[type='checkbox'] {
 }
 
 /* Seats */
-.seats-tab {
+.event-body.seats {
   display: grid;
+  /* Scroll a tall seat map with the page, rather than shrinking it to fit */
+  grid-auto-rows: max-content;
+  align-content: start;
   gap: 16px;
-  justify-items: start;
+  justify-items: center;
 }
 
 .seat-map {
@@ -658,6 +785,7 @@ button.seat.available:not(:disabled):hover {
   background: var(--brick);
 }
 
+.seat.taken,
 .seat.sold {
   border-color: var(--line);
   background: var(--line);
@@ -679,46 +807,6 @@ button.seat.available:not(:disabled):hover {
   gap: 6px;
 }
 
-.buy {
-  width: 100%;
-  max-width: 720px;
-  display: grid;
-  gap: 10px;
-  padding: 14px 16px;
-  background: var(--tint);
-  border-radius: 8px;
-}
-
-.buy-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 10px;
-}
-
-.buy-row > span {
-  flex: 1 1 220px;
-}
-
-label.inline {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-}
-
-label.inline select {
-  width: auto;
-  margin: 0;
-  padding: 6px 8px;
-}
-
-.sale-note {
-  padding: 12px 16px;
-  background: var(--tint);
-  border-radius: 8px;
-}
-
 .refusal {
   padding: 10px 14px;
   border-left: 4px solid var(--accent);
@@ -726,18 +814,56 @@ label.inline select {
   border-radius: 4px;
 }
 
-.seats-tab > .caption {
-  max-width: 720px;
-}
-
-/* Holds */
-.hold-panel {
+/* A buyer's order */
+.order {
   padding: 22px;
   background: var(--tint);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
+  gap: 16px;
+}
+
+.order h3 {
+  font-size: 18px;
+}
+
+.seat-picker {
+  display: grid;
   gap: 12px;
+}
+
+.hold > .primary,
+.seat-picker > button:not(.link) {
+  min-height: 46px;
+}
+
+.order .link {
+  justify-self: center;
+  font-size: 14px;
+  color: var(--soft);
+}
+
+.stepper {
+  display: grid;
+  grid-template-columns: 44px 1fr 44px;
+  align-items: center;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.stepper output {
+  text-align: center;
+  font-weight: 600;
+}
+
+.stepper button {
+  min-height: 42px;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 20px;
 }
 
 .hold {
@@ -749,13 +875,8 @@ label.inline select {
   border-radius: 8px;
 }
 
-.hold > header {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-}
-
 .hold > header strong {
+  font-size: 18px;
   overflow-wrap: anywhere;
 }
 
@@ -821,7 +942,7 @@ label.inline select {
   border-left-color: var(--accent);
 }
 
-.outcome p {
+.outcome > div {
   flex: 1;
   overflow-wrap: anywhere;
 }
@@ -835,19 +956,21 @@ label.inline select {
   color: var(--soft);
 }
 
-.hold-panel > .caption {
-  margin-top: auto;
-  padding-top: 12px;
+/* Backstage, an event */
+.manage-event {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
-/* Manage */
-.manage-tab {
+.controls {
   max-width: 820px;
   display: grid;
   gap: 32px;
 }
 
-.manage-tab section {
+.controls section {
   display: grid;
   gap: 10px;
 }
@@ -873,71 +996,52 @@ label.inline select {
 .ticket-group {
   display: grid;
   gap: 8px;
-}
-
-.ticket-group header {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-}
-
-.ticket-group header span {
-  font-size: 14px;
-  color: var(--soft);
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
 }
 
 .ticket-group h3 {
   font-size: 18px;
 }
 
-.ticket-group tr.refunded strong {
+.stubs {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.stub {
+  min-width: 92px;
+  display: grid;
+  justify-items: center;
+  padding: 8px 14px 10px;
+  border: 1px solid var(--line);
+  border-top: 4px solid var(--brick);
+  border-radius: 4px 4px 10px 10px;
+  font-size: 13px;
+  color: var(--soft);
+}
+
+.stub strong {
+  font-size: 22px;
+  line-height: 1.2;
+  color: var(--ink);
+}
+
+.stub.refunded {
+  border-top-color: var(--line);
+}
+
+.stub.refunded strong {
   color: var(--soft);
   text-decoration: line-through;
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 1000px) {
   .event-view {
-    display: flex;
-    flex-direction: column;
-    overflow-y: auto;
-  }
-
-  .event-main {
-    display: contents;
-  }
-
-  .event-body {
-    flex: none;
-    overflow: visible;
-  }
-
-  .hold-panel {
-    order: -1;
-    flex: none;
-    overflow: visible;
-  }
-
-  .event-head {
-    order: -2;
-  }
-
-  .hold-panel > .caption {
-    margin-top: 0;
-    padding-top: 0;
-  }
-}
-
-@media (max-width: 720px) {
-  .topbar {
-    flex-wrap: wrap;
-    gap: 8px 16px;
-    padding: 10px 16px;
-  }
-
-  .who {
-    margin-left: 0;
+    grid-template-columns: minmax(0, 1fr) 300px;
   }
 
   .app {
@@ -954,7 +1058,7 @@ label.inline select {
     overflow-x: auto;
   }
 
-  .sidebar > button,
+  .sidebar > .button,
   .sidebar li {
     flex: none;
   }
@@ -965,24 +1069,47 @@ label.inline select {
   }
 
   .event-link {
-    width: 200px;
+    width: 220px;
+  }
+}
+
+@media (max-width: 860px) {
+  .event-view {
+    display: block;
+    overflow-y: auto;
   }
 
-  main {
-    flex: 1;
+  .event-body.seats {
+    overflow: visible;
   }
 
-  .event-head {
-    flex-direction: column;
-    align-items: stretch;
-    padding-inline: 16px;
+  /* The order follows the seats, and stays in sight as they scroll */
+  .order {
+    position: sticky;
+    bottom: 0;
+    max-height: 45vh;
+    border-top: 1px solid var(--line);
+  }
+}
+
+@media (max-width: 720px) {
+  .topbar {
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding: 10px 16px;
   }
 
+  .who {
+    margin-left: 0;
+  }
+
+  .event-head,
   .event-body,
-  .hold-panel {
+  .order {
     padding-inline: 16px;
   }
 
+  .event-list,
   .home,
   .new-event,
   .tickets-view {

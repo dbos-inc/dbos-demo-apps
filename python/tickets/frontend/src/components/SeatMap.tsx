@@ -1,36 +1,48 @@
 import { memo, useMemo, type CSSProperties } from 'react';
 import type { Seat } from '../types';
 
-type Look = 'available' | 'selected' | 'held-mine' | 'held' | 'sold-mine' | 'sold';
+// Buyers see 'taken', where organizers see whether the seat is held or sold
+export type Look =
+  | 'available'
+  | 'selected'
+  | 'held-mine'
+  | 'sold-mine'
+  | 'taken'
+  | 'held'
+  | 'sold';
 
-const DESCRIPTIONS: Record<Look, string> = {
-  available: 'available',
-  selected: 'selected',
-  'held-mine': 'held by you',
-  held: 'held',
-  'sold-mine': 'yours',
-  sold: 'sold',
+const LABELS: Record<Look, string> = {
+  available: 'Available',
+  selected: 'Selected',
+  'held-mine': 'Reserved for you',
+  'sold-mine': 'Your tickets',
+  taken: 'Taken',
+  held: 'Held',
+  sold: 'Sold',
 };
 
-function look(seat: Seat, customer: string, selected: Set<string>): Look {
-  const mine = seat.customer !== null && seat.customer === customer;
-  if (seat.status === 'held') return mine ? 'held-mine' : 'held';
-  if (seat.status === 'sold') return mine ? 'sold-mine' : 'sold';
-  return selected.has(seat.id) ? 'selected' : 'available';
+function look(seat: Seat, customer: string | undefined, selected: Set<string>, overview: boolean): Look {
+  if (seat.status === 'available') return selected.has(seat.id) ? 'selected' : 'available';
+  if (overview) return seat.status;
+  if (seat.customer !== customer) return 'taken';
+  return seat.status === 'held' ? 'held-mine' : 'sold-mine';
 }
 
 interface Props {
   seats: Seat[];
   seatsPerRow: number;
-  customer: string;
-  selected: string[];
-  canSelect: boolean;
-  onToggle: (id: string) => void;
+  /** Whose seats to mark as theirs */
+  customer?: string;
+  selected?: string[];
+  /** Without it, seats can't be selected */
+  onToggle?: (id: string) => void;
+  /** Smaller seats, each showing whose it is */
+  overview?: boolean;
 }
 
 /** The seats in a grid, a row per letter */
 export const SeatMap = memo(function SeatMap(props: Props) {
-  const { seats, seatsPerRow, customer, canSelect, onToggle } = props;
+  const { seats, seatsPerRow, customer, onToggle, overview = false } = props;
   const selected = useMemo(() => new Set(props.selected), [props.selected]);
   const rows = useMemo(() => {
     const byRow = new Map<string, Seat[]>();
@@ -39,7 +51,7 @@ export const SeatMap = memo(function SeatMap(props: Props) {
   }, [seats]);
 
   // Up to 40 seats a row: the more seats, the smaller each one
-  const cell = seatsPerRow > 30 ? 15 : seatsPerRow > 20 ? 18 : 22;
+  const cell = overview ? 12 : seatsPerRow > 30 ? 15 : seatsPerRow > 20 ? 18 : 22;
   const style = { '--cell': `${cell}px`, '--cols': seatsPerRow } as CSSProperties;
 
   return (
@@ -56,20 +68,25 @@ export const SeatMap = memo(function SeatMap(props: Props) {
         <div className="seat-row" key={row}>
           <span className="row-label">{row}</span>
           {rowSeats.map((seat) => {
-            const l = look(seat, customer, selected);
+            const l = look(seat, customer, selected, overview);
             const pickable = l === 'available' || l === 'selected';
-            const who = seat.customer && !l.endsWith('mine') ? ` by ${seat.customer}` : '';
-            const label = `${seat.id}, ${DESCRIPTIONS[l]}${who}`;
-            return (
+            const who = overview && seat.customer ? `, ${seat.customer}` : '';
+            const label = `${seat.id}: ${LABELS[l]}${who}`;
+            const shared = {
+              className: `seat ${l}`,
+              style: { gridColumn: seat.number + 1 },
+              title: label,
+            };
+            return overview ? (
+              <span key={seat.id} role="img" aria-label={label} {...shared} />
+            ) : (
               <button
                 key={seat.id}
-                className={`seat ${l}`}
-                style={{ gridColumn: seat.number + 1 }}
-                title={label}
                 aria-label={label}
                 aria-pressed={pickable ? l === 'selected' : undefined}
-                disabled={!pickable || !canSelect}
-                onClick={() => onToggle(seat.id)}
+                disabled={!pickable || !onToggle}
+                onClick={() => onToggle?.(seat.id)}
+                {...shared}
               />
             );
           })}
@@ -82,21 +99,13 @@ export const SeatMap = memo(function SeatMap(props: Props) {
   );
 });
 
-export function SeatLegend() {
-  const items: [Look, string][] = [
-    ['available', 'Available'],
-    ['selected', 'Selected'],
-    ['held-mine', 'Held by you'],
-    ['held', 'Held by others'],
-    ['sold-mine', 'Your tickets'],
-    ['sold', 'Sold'],
-  ];
+export function SeatLegend({ looks }: { looks: Look[] }) {
   return (
     <ul className="legend">
-      {items.map(([l, text]) => (
+      {looks.map((l) => (
         <li key={l}>
           <span className={`seat ${l}`} aria-hidden="true" />
-          {text}
+          {LABELS[l]}
         </li>
       ))}
     </ul>

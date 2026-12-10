@@ -84,7 +84,7 @@ A checkout already charging a card when the event is cancelled sees the cancella
 A checkout is given a token for the customer's card, not its number, because DBOS stores a workflow's arguments in its database.
 Charges and refunds are steps that retry, with an idempotency key, so a retry never charges twice.
 If a charge keeps failing, its checkout puts the seats back on sale and enqueues a `void` workflow, in case the card was charged all the same.
-If a refund keeps failing, the cancellation that asked for it fails too, and **Retry refunds** on the Manage tab runs the cancellation again for the payments that are left.
+If a refund keeps failing, the cancellation that asked for it fails too, and **Retry refunds** backstage runs the cancellation again for the payments that are left.
 
 ### Timers commit with the data
 
@@ -93,7 +93,7 @@ It is enqueued in the same transaction that takes the seats, with DBOS's `dbos.e
 An event's scheduled opening and closing are enqueued the same way, in the transaction that creates it.
 This works because the box office's tables are in the same Postgres database as DBOS's system tables.
 
-The event's **Manage** tab lists the event's workflows that haven't finished, with `DBOS.list_workflows(object_name="Event", object_id=...)`: expiries waiting to fire, checkouts charging cards, refunds after a cancellation.
+The event's page backstage lists the event's workflows that haven't finished, with `DBOS.list_workflows(object_name="Event", object_id=...)`: expiries waiting to fire, checkouts charging cards, refunds after a cancellation.
 A bought hold's expiry stays there until its time comes, and then finds nothing to do.
 
 ## Setup
@@ -112,9 +112,13 @@ Then launch the backend and frontend:
 ./launch_app.sh
 ```
 
-The app is available at http://localhost:5173/.
-Type a name at the top to buy as that customer; open a second browser window with another name to compete for seats.
-The card `4000 0000 0000 0002` is declined; any other card number is charged.
+The app has two areas:
+
+- The **box office**, at http://localhost:5173/, is where buyers find events, choose seats and pay. One of its test cards is always declined.
+- **Backstage**, at http://localhost:5173/#backstage, is where organizers create events and run their sales, and where you can see each event's workflows.
+
+Create an event backstage and open its sale. Then open the box office in a second window beside it, and watch the workflows as you buy tickets.
+To compete for seats, open another box office window and change the name at the top.
 
 [API.md](API.md) describes the backend's HTTP API.
 

@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, errorMessage } from '../api';
-import { money, plural, seatList } from '../format';
-import type { Hold, Outcome, Ticket } from '../types';
+import { money, plural, seatList, when } from '../format';
+import { links } from '../route';
+import type { EventDetail, Hold, Outcome, Ticket } from '../types';
 import { useNow } from '../useNow';
 import { usePolling } from '../usePolling';
+import { SeatPicker } from './SeatPicker';
 
 const CARDS = [
-  { number: '4242 4242 4242 4242', label: '4242 4242 4242 4242 (charged)' },
-  { number: '4000 0000 0000 0002', label: '4000 0000 0000 0002 (declined)' },
+  { number: '4242 4242 4242 4242', label: 'Test card 4242 (works)' },
+  { number: '4000 0000 0000 0002', label: 'Test card 0002 (declined)' },
 ];
 
 interface Finished {
@@ -17,42 +19,68 @@ interface Finished {
 }
 
 const OUTCOMES: Record<Outcome, { tone: string; title: string; text: string }> = {
-  purchased: { tone: 'green', title: 'Purchased.', text: 'Your tickets are in My tickets.' },
-  already_purchased: { tone: 'green', title: 'Already purchased.', text: 'See My tickets.' },
-  declined: { tone: 'red', title: 'Card declined.', text: 'The seats went back on sale.' },
+  purchased: { tone: 'green', title: "You're going!", text: 'Enjoy the show.' },
+  already_purchased: { tone: 'green', title: "You're going!", text: 'You had already paid.' },
+  declined: {
+    tone: 'red',
+    title: 'Your card was declined',
+    text: 'Choose your seats again to try another card.',
+  },
   failed: {
     tone: 'red',
-    title: 'Payment failed.',
-    text: 'The seats went back on sale. If your card was charged, it will be refunded.',
+    title: "We couldn't take your payment",
+    text: "You don't have these seats any more. If your card was charged, you'll get the money back.",
   },
   expired: {
     tone: 'red',
-    title: 'Hold expired.',
-    text: 'Time ran out before checkout, so the seats went back on sale.',
+    title: 'Time ran out',
+    text: "You didn't pay in time, so we put these seats back on sale.",
   },
-  released: { tone: 'neutral', title: 'Released.', text: 'The seats went back on sale.' },
-  cancelled: { tone: 'red', title: 'Event cancelled.', text: 'The hold was cancelled.' },
+  released: { tone: 'neutral', title: 'You gave up your seats', text: "They're back on sale." },
+  cancelled: {
+    tone: 'red',
+    title: 'This event was cancelled',
+    text: "You don't have these seats any more. If your card was charged, you'll get the money back.",
+  },
 };
 
 type Kind = 'checkout' | 'release';
 
 const isActive = (h: Hold) => h.status === 'held' || h.status === 'paying';
 
+function closedNote(event: EventDetail) {
+  switch (event.status) {
+    case 'draft':
+      return event.opens_at
+        ? `Tickets go on sale ${when(event.opens_at)}.`
+        : "Tickets aren't on sale yet.";
+    case 'closed':
+      return 'Ticket sales have ended.';
+    case 'cancelled':
+      return 'This event was cancelled. Everyone who bought a ticket gets their money back.';
+    case 'on_sale':
+      return null;
+  }
+}
+
 interface Props {
-  eventId: string;
+  event: EventDetail;
   customer: string;
-  holdSeconds: number;
+  /** Seats selected on the map */
+  picked: string[];
+  /** How many more seats the customer may have */
+  room: number;
   /** Server clock minus browser clock, in ms */
   offset: number;
-  /** Changes when a new hold is made, to load it now */
-  signal: number;
+  onClear: () => void;
   onChanged: () => void;
 }
 
-/** The customer's holds on this event, with checkout, and how each one ended */
-export function HoldPanel({ eventId, customer, holdSeconds, offset, signal, onChanged }: Props) {
+/** The customer's order: the seats being held for them to pay for, how earlier orders ended,
+ * and choosing more seats */
+export function Order({ event, customer, picked, room, offset, onClear, onChanged }: Props) {
   const { data: holds, refresh } = usePolling(
-    () => (customer ? api.holds(eventId, customer) : Promise.resolve([] as Hold[])),
+    () => (customer ? api.holds(event.id, customer) : Promise.resolve([] as Hold[])),
     2000,
   );
   const [finished, setFinished] = useState<Finished[]>([]);
@@ -63,10 +91,6 @@ export function HoldPanel({ eventId, customer, holdSeconds, offset, signal, onCh
   // Holds whose ending this page has handled itself
   const handled = useRef(new Set<string>());
   const seen = useRef<Hold[]>([]);
-
-  useEffect(() => {
-    if (signal) refresh();
-  }, [signal, refresh]);
 
   const finish = (hold: Hold, outcome: Outcome, tickets: Ticket[]) =>
     setFinished((f) => [{ hold, outcome, tickets }, ...f.filter((x) => x.hold.id !== hold.id)].slice(0, 4));
@@ -110,15 +134,15 @@ export function HoldPanel({ eventId, customer, holdSeconds, offset, signal, onCh
     }
   };
 
-  const checkout = (hold: Hold) =>
+  const pay = (hold: Hold) =>
     act(
       hold,
       'checkout',
       () => api.checkout(hold.id, cards[hold.id] ?? CARDS[0].number),
-      "Checkout didn't go through. Please try again.",
+      "Your payment didn't go through. Please try again.",
     );
 
-  const release = (hold: Hold) =>
+  const giveUp = (hold: Hold) =>
     act(
       hold,
       'release',
@@ -127,7 +151,7 @@ export function HoldPanel({ eventId, customer, holdSeconds, offset, signal, onCh
         const outcome = (latest.status === 'held' ? 'released' : latest.status) as Outcome;
         return { hold: latest, outcome, tickets: [] };
       },
-      "Couldn't release the hold. Please try again.",
+      "We couldn't give up your seats. Please try again.",
     );
 
   // Keep showing a hold while this page waits on its checkout, even after the list drops it
@@ -136,33 +160,33 @@ export function HoldPanel({ eventId, customer, holdSeconds, offset, signal, onCh
     if (!shown.some((h) => h.id === hold.id)) shown.push(hold);
   }
 
+  const note = closedNote(event);
+
   return (
-    <aside className="hold-panel" aria-label="Your holds">
-      <h3>Your holds</h3>
-      {shown.length === 0 && (
-        <p className="empty">
-          No seats held. Holding seats keeps them yours for {plural(holdSeconds, 'second')} while
-          you check out.
-        </p>
-      )}
+    <aside className="order" aria-label="Your order">
       {shown.map((hold) => {
         const kind = working[hold.id]?.kind ?? (hold.status === 'paying' ? 'checkout' : null);
         return (
           <article className="hold" key={hold.id}>
             <header>
+              <h3>Your seats</h3>
               <strong>{seatList(hold.seats)}</strong>
-              <span>{money(hold.amount_cents)}</span>
             </header>
-            <Countdown hold={hold} offset={offset} />
-            {kind ? (
+            {kind === 'checkout' ? (
               <p className="working">
                 <span className="spinner" aria-hidden="true" />
-                {kind === 'checkout' ? 'Charging the card…' : 'Releasing…'}
+                Taking your payment…
+              </p>
+            ) : kind === 'release' ? (
+              <p className="working">
+                <span className="spinner" aria-hidden="true" />
+                Giving up your seats…
               </p>
             ) : (
               <>
+                <Countdown hold={hold} offset={offset} />
                 <label>
-                  Card
+                  Pay with
                   <select
                     value={cards[hold.id] ?? CARDS[0].number}
                     onChange={(e) => setCards((c) => ({ ...c, [hold.id]: e.target.value }))}
@@ -174,12 +198,12 @@ export function HoldPanel({ eventId, customer, holdSeconds, offset, signal, onCh
                     ))}
                   </select>
                 </label>
-                <div className="actions">
-                  <button className="primary" onClick={() => checkout(hold)}>
-                    Checkout
-                  </button>
-                  <button onClick={() => release(hold)}>Release</button>
-                </div>
+                <button className="primary" onClick={() => pay(hold)}>
+                  Pay {money(hold.amount_cents)}
+                </button>
+                <button className="link" onClick={() => giveUp(hold)}>
+                  Give up these seats
+                </button>
               </>
             )}
           </article>
@@ -195,9 +219,13 @@ export function HoldPanel({ eventId, customer, holdSeconds, offset, signal, onCh
         const seats = tickets.length > 0 ? tickets.map((t) => t.seat) : hold.seats;
         return (
           <div className={`outcome ${o.tone}`} key={hold.id} role="status">
-            <p>
-              <strong>{o.title}</strong> {seatList(seats)}. {o.text}
-            </p>
+            <div>
+              <strong>{o.title}</strong>
+              <p>
+                {plural(seats.length, 'seat')}: {seatList(seats)}. {o.text}
+              </p>
+              {o.tone === 'green' && <a href={links.tickets}>See my tickets</a>}
+            </div>
             <button
               aria-label="Dismiss"
               onClick={() => setFinished((f) => f.filter((x) => x.hold.id !== hold.id))}
@@ -207,10 +235,24 @@ export function HoldPanel({ eventId, customer, holdSeconds, offset, signal, onCh
           </div>
         );
       })}
-      <p className="caption">
-        Checkout and expiry run one at a time per hold. A hold can't be bought and released at
-        once: whichever starts second waits, then finds the hold already settled.
-      </p>
+      {note ? (
+        <p>{note}</p>
+      ) : !customer ? (
+        <p>Enter your name at the top to buy tickets.</p>
+      ) : (
+        <SeatPicker
+          event={event}
+          customer={customer}
+          picked={picked}
+          room={room}
+          more={shown.length > 0}
+          onClear={onClear}
+          onHeld={() => {
+            refresh();
+            onChanged();
+          }}
+        />
+      )}
     </aside>
   );
 }
@@ -224,7 +266,7 @@ function Countdown({ hold, offset }: { hold: Hold; offset: number }) {
   const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   return (
     <div className={left < 10_000 ? 'countdown low' : 'countdown'}>
-      <span>{left > 0 ? `${clock} left` : 'Time is up'}</span>
+      <span>{left > 0 ? `Yours for ${clock}` : 'Time is up'}</span>
       <span className="meter">
         <span style={{ width: `${(100 * left) / total}%` }} />
       </span>

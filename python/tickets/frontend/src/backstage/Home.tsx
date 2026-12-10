@@ -1,4 +1,6 @@
-export function Home({ hasEvents, onNew }: { hasEvents: boolean; onNew: () => void }) {
+import { links } from '../route';
+
+export function Home({ hasEvents }: { hasEvents: boolean }) {
   return (
     <div className="home">
       <h2>Sell seats with a durable object</h2>
@@ -20,10 +22,17 @@ export function Home({ hasEvents, onNew }: { hasEvents: boolean; onNew: () => vo
           mailbox queue.
         </li>
       </ul>
-      <p>{hasEvents ? 'Pick an event from the list, or create one.' : 'Create an event to start selling.'}</p>
-      <button className="primary" onClick={onNew}>
+      <p>
+        {hasEvents ? 'Pick an event from the list, or create one.' : 'Create an event to start selling.'}{' '}
+        To watch its workflows run, buy its tickets in the{' '}
+        <a href={links.events} target="_blank">
+          box office
+        </a>{' '}
+        in a second window.
+      </p>
+      <a className="button primary" href={links.newEvent}>
         New event
-      </button>
+      </a>
     </div>
   );
 }

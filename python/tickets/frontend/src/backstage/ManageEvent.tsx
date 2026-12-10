@@ -1,9 +1,12 @@
-import { useState } from 'react';
-import { api, errorMessage } from '../api';
-import { money, moment, seatList } from '../format';
+import { useCallback, useState } from 'react';
+import { ApiError, api, errorMessage } from '../api';
+import { Badge, EventBadge, type Tone } from '../components/Badge';
+import { SalesBar } from '../components/SalesBar';
+import { SeatLegend, SeatMap } from '../components/SeatMap';
+import { money, moment, seatList, when } from '../format';
+import { links } from '../route';
 import type { Activity, EventDetail } from '../types';
 import { usePolling } from '../usePolling';
-import { Badge, type Tone } from './Badge';
 
 // Each Event method and the scope it runs in
 const METHODS: { method: string; scope: string; how: string }[] = [
@@ -61,12 +64,65 @@ const ACTIVITY_TONES: Record<Activity['status'], Tone> = {
   DELAYED: 'neutral',
 };
 
+function schedule(event: EventDetail) {
+  if (event.status === 'draft') {
+    return event.opens_at ? `Sale opens ${when(event.opens_at)}` : 'Sale opens by hand';
+  }
+  if (event.status === 'on_sale') {
+    return event.closes_at ? `Sale closes ${when(event.closes_at)}` : 'Sale closes by hand';
+  }
+  return null;
+}
+
+/** One event: its sale, its workflows, its seats and what it has sold */
+export function ManageEvent({ id, onChanged }: { id: string; onChanged: () => void }) {
+  const { data: event, error, refresh } = usePolling(() => api.event(id), 1000);
+
+  const changed = useCallback(() => {
+    refresh();
+    onChanged();
+  }, [refresh, onChanged]);
+
+  if (error instanceof ApiError && error.status === 404) {
+    return <p className="loading">There is no such event.</p>;
+  }
+  if (!event) return <p className="loading">Loading…</p>;
+
+  const { counts } = event;
+  const note = schedule(event);
+
+  return (
+    <div className="manage-event">
+      <header className="event-head">
+        <div>
+          <div className="title-line">
+            <h2>{event.name}</h2>
+            <EventBadge status={event.status} />
+          </div>
+          <p>
+            {event.venue} · {when(event.starts_at)}
+          </p>
+          <p>
+            {money(event.price_cents)} a seat · {counts.available} available · {counts.held} held ·{' '}
+            {counts.sold} sold
+            {note && <> · {note}</>}
+          </p>
+          <SalesBar counts={counts} />
+        </div>
+      </header>
+      <div className="event-body">
+        <Controls event={event} onChanged={changed} />
+      </div>
+    </div>
+  );
+}
+
 interface Props {
   event: EventDetail;
   onChanged: () => void;
 }
 
-export function ManageTab({ event, onChanged }: Props) {
+function Controls({ event, onChanged }: Props) {
   const { data: payments, refresh: refreshSales } = usePolling(() => api.sales(event.id), 2000);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -102,7 +158,7 @@ export function ManageTab({ event, onChanged }: Props) {
   ];
 
   return (
-    <div className="manage-tab">
+    <div className="controls">
       <section>
         <h3>Sale</h3>
         <div className="actions">
@@ -166,7 +222,20 @@ export function ManageTab({ event, onChanged }: Props) {
       </section>
 
       <section>
-        <h3>In flight</h3>
+        <h3>Workflows in progress</h3>
+        <p className="caption">
+          Each method of this event's durable object runs as a workflow.
+          {status === 'on_sale' && (
+            <>
+              {' '}
+              To see them appear,{' '}
+              <a href={links.event(event.id)} target="_blank">
+                buy some tickets
+              </a>{' '}
+              in a second window.
+            </>
+          )}
+        </p>
         <table className="in-flight">
           <thead>
             <tr>
@@ -207,6 +276,12 @@ export function ManageTab({ event, onChanged }: Props) {
           ENQUEUED waits its turn in a queue, PENDING is running, DELAYED waits for its start
           time.
         </p>
+      </section>
+
+      <section>
+        <h3>Seats</h3>
+        <SeatMap seats={event.seats} seatsPerRow={event.seats_per_row} overview />
+        <SeatLegend looks={['available', 'held', 'sold']} />
       </section>
 
       <section>

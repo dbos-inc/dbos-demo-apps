@@ -15,6 +15,10 @@ export const when = (iso: string) =>
     minute: '2-digit',
   });
 
+/** "7:30 PM" */
+export const timeOfDay = (iso: string) =>
+  new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
 /** "Dec 12" */
 export const day = (iso: string) =>
   new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' });

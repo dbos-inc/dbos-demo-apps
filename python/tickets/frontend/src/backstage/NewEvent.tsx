@@ -221,7 +221,7 @@ export function NewEvent({ onCreated }: { onCreated: (id: string) => void }) {
           <input type="datetime-local" aria-label="Sale opens at" {...text('opensAt')} />
         )}
         {form.opening === 'by_hand' && (
-          <p className="hint">The event starts as a draft. Open the sale from its Manage tab.</p>
+          <p className="hint">The event starts as a draft. It stays out of the box office until you open its sale.</p>
         )}
       </fieldset>
 
@@ -234,7 +234,7 @@ export function NewEvent({ onCreated }: { onCreated: (id: string) => void }) {
         {form.closes ? (
           <input type="datetime-local" aria-label="Sale closes at" {...text('closesAt')} />
         ) : (
-          <p className="hint">Without a time, close the sale from the Manage tab.</p>
+          <p className="hint">Without a time, the sale stays open until you close it.</p>
         )}
       </fieldset>
 
