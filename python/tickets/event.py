@@ -1,0 +1,624 @@
+"""An event's box office, as a DBOS durable object.
+
+Each event is one Event object, addressed by the event's ID. Its state isn't kept in the
+object: it is the event's rows in the box office's own tables (events, seats, holds,
+payments, tickets), which the rest of the app reads with plain SQL. The object's methods
+are the only code that changes those rows.
+
+What makes the object interesting is that its methods don't all run one at a time.
+Each runs with the concurrency its rule needs:
+
+- hold runs concurrently: thousands of buyers can take seats at once, and row locks in
+  Postgres keep two of them off the same seat.
+- checkout, release and expire run one at a time per hold, on a queue partitioned by hold
+  ID, so a hold can't expire while its card is being charged.
+- create, open_sale, close_sale and cancel run one at a time per event, on a queue
+  partitioned by event ID: the event's mailbox.
+
+Because holds and checkouts don't wait in the mailbox, the mailbox alone can't keep them
+away from a cancellation. The database does: taking seats and issuing tickets each read the
+event's row FOR SHARE, and cancel's UPDATE of that row waits for them.
+"""
+
+import json
+import uuid
+from datetime import datetime
+from typing import Any, Callable, Optional
+
+import sqlalchemy as sa
+from dbos import (
+    DBOS,
+    DurableObject,
+    SetEnqueueOptions,
+    SetWorkflowID,
+    WorkflowHandle,
+    error,
+)
+
+from db import ds
+from payments import charge_card, refund_charge
+
+# One lifecycle change at a time per event: the event's mailbox
+LIFECYCLE = "tickets-lifecycle"
+# One checkout, give-back or expiry at a time per hold
+CHECKOUT = "tickets-checkout"
+# Refunds, several at a time
+REFUNDS = "tickets-refunds"
+
+
+def register_queues() -> None:
+    # A queue that runs one workflow at a time starts at most one each time it polls, so the
+    # mailbox polls often: otherwise its holds would mostly be waiting for the next poll
+    DBOS.register_queue(LIFECYCLE, partition_concurrency=1, polling_interval_sec=0.02)
+    DBOS.register_queue(CHECKOUT, partition_concurrency=1, polling_interval_sec=0.1)
+    DBOS.register_queue(REFUNDS, worker_concurrency=10, polling_interval_sec=0.2)
+
+
+def in_mailbox(method: Callable[..., Any], *args: Any) -> WorkflowHandle[Any]:
+    """Run an event method in the event's mailbox, after the calls already waiting there."""
+    with SetEnqueueOptions(queue_partition_key=method.__self__.object_id):
+        return DBOS.enqueue_workflow(LIFECYCLE, method, *args)
+
+
+def for_hold(
+    method: Callable[..., Any], hold_id: str, workflow_id: str, *args: Any
+) -> WorkflowHandle[Any]:
+    """Run an event method on a hold, after any other call on that hold. Calls with the
+    same workflow ID run once: a repeated request gets the first one's handle."""
+    with SetWorkflowID(workflow_id), SetEnqueueOptions(queue_partition_key=hold_id):
+        return DBOS.enqueue_workflow(CHECKOUT, method, hold_id, *args)
+
+
+class HoldRefused(Exception):
+    """A hold the box office won't grant; the transaction that raises it changes nothing."""
+
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(reason, message)
+        self.reason = reason
+        self.message = message
+
+
+def enqueue_in_transaction(
+    method: Callable[..., Any],
+    event_id: str,
+    *,
+    queue: str,
+    partition_key: str,
+    workflow_id: str,
+    args: list[Any],
+    run_at: Optional[datetime] = None,
+) -> None:
+    """Enqueue an event method from inside the current datasource transaction, with DBOS's
+    enqueue_workflow SQL function. The workflow exists only if the transaction commits.
+    """
+    ds.sql_session().execute(
+        sa.text("""
+            SELECT dbos.enqueue_workflow(
+                workflow_name => CAST(:workflow_name AS text),
+                queue_name => CAST(:queue_name AS text),
+                positional_args => CAST(:args AS json[]),
+                workflow_id => CAST(:workflow_id AS text),
+                queue_partition_key => CAST(:partition_key AS text),
+                delay_until_epoch_ms => CAST(:run_at_ms AS bigint),
+                object_name => 'Event',
+                object_id => CAST(:event_id AS text)
+            )
+            """),
+        {
+            "workflow_name": method.__qualname__,
+            "queue_name": queue,
+            "args": [json.dumps(a) for a in args],
+            "workflow_id": workflow_id,
+            "partition_key": partition_key,
+            "run_at_ms": int(run_at.timestamp() * 1000) if run_at else None,
+            "event_id": event_id,
+        },
+    )
+
+
+def _give_back(event_id: str, hold_id: str, status: str) -> None:
+    """Return a hold's seats, take them off its customer's allowance, and close it."""
+    s = ds.sql_session()
+    hold = (
+        s.execute(
+            sa.text(
+                "UPDATE tickets.holds SET status = :status WHERE id = :hold "
+                "RETURNING customer, cardinality(seats) AS n"
+            ),
+            {"hold": hold_id, "status": status},
+        )
+        .mappings()
+        .one()
+    )
+    s.execute(
+        sa.text(
+            "UPDATE tickets.seats SET status = 'available', hold_id = NULL "
+            "WHERE hold_id = :hold AND status = 'held'"
+        ),
+        {"hold": hold_id},
+    )
+    s.execute(
+        sa.text(
+            "UPDATE tickets.allocations SET seats = seats - :n "
+            "WHERE event_id = :event AND customer = :customer"
+        ),
+        {"event": event_id, "customer": hold["customer"], "n": hold["n"]},
+    )
+
+
+@DBOS.durable_object("Event")
+class Event(DurableObject):
+    # ---- In the mailbox: one at a time per event ----
+
+    @DBOS.workflow()
+    def create(self, spec: dict[str, Any]) -> None:
+        """Set up the event and its seats, and schedule its sale."""
+        self._insert(spec)
+
+    @DBOS.workflow()
+    def open_sale(self) -> None:
+        self._set_status("draft", "on_sale")
+
+    @DBOS.workflow()
+    def close_sale(self) -> None:
+        self._set_status("on_sale", "closed")
+
+    @DBOS.workflow()
+    def cancel(self) -> int:
+        """Stop the sale and refund every ticket. Returns how many payments were refunded.
+        If a refund fails, so does this; cancelling again refunds the payments that are left.
+        """
+        payment_ids = self._stop_sale()
+        # Each refund's workflow ID comes from this workflow's, so a recovered cancellation
+        # waits for the refunds it already started, but cancelling again starts new ones
+        handles = [
+            DBOS.enqueue_workflow(REFUNDS, self.refund, payment_id)
+            for payment_id in payment_ids
+        ]
+        for handle in handles:
+            handle.get_result()
+        return len(payment_ids)
+
+    # ---- Concurrent: any number at once ----
+
+    @DBOS.workflow()
+    def hold(
+        self, customer: str, seats: Optional[list[str]], count: Optional[int]
+    ) -> dict[str, Any]:
+        """Hold seats for a customer: these seats, or this many of the best available.
+        Returns {"hold": ...} or {"refused": {"reason": ..., "message": ...}}."""
+        try:
+            return {"hold": self._take_seats(DBOS.workflow_id, customer, seats, count)}
+        except HoldRefused as e:
+            return {"refused": {"reason": e.reason, "message": e.message}}
+
+    @DBOS.workflow()
+    def refund(self, payment_id: str) -> None:
+        """Refund a payment and its tickets."""
+        if self._is_refundable(payment_id):
+            refund_charge(payment_id)
+            self._mark_refunded(payment_id)
+
+    @DBOS.workflow()
+    def void(self, payment_id: str) -> None:
+        """Refund whatever was charged by a checkout that issued no tickets."""
+        refund_charge(payment_id)
+
+    # ---- One at a time per hold ----
+
+    @DBOS.workflow()
+    def checkout(self, hold_id: str, card_token: str) -> str:
+        """Charge for a hold and issue its tickets. Returns the outcome."""
+        started = self._start_checkout(hold_id)
+        if "outcome" in started:
+            return started["outcome"]
+        # The workflow ID is the idempotency key, so a recovered checkout never charges twice
+        payment_id = DBOS.workflow_id
+        try:
+            charge = charge_card(
+                payment_id, started["customer"], started["amount"], card_token
+            )
+        except error.DBOSMaxStepRetriesExceeded:
+            # The card may have been charged all the same: a timeout looks like this too. Put
+            # the seats back on sale, and refund the charge if there is one. The refund is its
+            # own workflow, so it can keep trying without anyone waiting for it.
+            self._end_unpaid(hold_id, "released")
+            DBOS.enqueue_workflow(REFUNDS, self.void, payment_id)
+            return "failed"
+        if not charge["ok"]:
+            self._end_unpaid(hold_id, "declined")
+            return "declined"
+        outcome = self._issue_tickets(hold_id, payment_id, charge["charge_id"])
+        if outcome == "cancelled":
+            # The event was cancelled while the card was being charged
+            DBOS.enqueue_workflow(REFUNDS, self.void, payment_id)
+        return outcome
+
+    @DBOS.workflow()
+    def release(self, hold_id: str) -> str:
+        """Give back a hold, unless it has been checked out. Returns the hold's status."""
+        return self._release(hold_id, "released")
+
+    @DBOS.workflow()
+    def expire(self, hold_id: str) -> str:
+        """End a hold whose time is up, unless it has been checked out. Returns its status."""
+        # The database's clock sets a hold's time limit, but DBOS starts a delayed workflow by
+        # the app server's. If that clock is ahead, it's too soon: come back when time is up.
+        seconds_left = self._seconds_left(hold_id)
+        if seconds_left > 0:
+            with SetEnqueueOptions(
+                queue_partition_key=hold_id, delay_seconds=seconds_left
+            ):
+                DBOS.enqueue_workflow(CHECKOUT, self.expire, hold_id)
+            return "held"
+        return self._release(hold_id, "expired")
+
+    # ---- Transactions on the box office's tables ----
+
+    @ds.transaction(isolation_level="READ COMMITTED")
+    def _insert(self, spec: dict[str, Any]) -> None:
+        s = ds.sql_session()
+        now = s.execute(sa.text("SELECT clock_timestamp()")).scalar_one()
+        opens_at, closes_at = spec["opens_at"], spec["closes_at"]
+        on_sale = opens_at is not None and opens_at <= now
+        s.execute(
+            sa.text("""
+                INSERT INTO tickets.events (id, name, venue, starts_at, status, price_cents,
+                    row_count, seats_per_row, hold_seconds, per_customer_limit, opens_at, closes_at)
+                VALUES (:id, :name, :venue, :starts_at, :status, :price_cents, :row_count,
+                    :seats_per_row, :hold_seconds, :per_customer_limit, :opens_at, :closes_at)
+                """),
+            {**spec, "id": self.object_id, "status": "on_sale" if on_sale else "draft"},
+        )
+        s.execute(
+            sa.text("""
+                INSERT INTO tickets.seats (event_id, id, row_label, row_index, number, status)
+                SELECT :id, chr(64 + r) || '-' || n, chr(64 + r), r, n, 'available'
+                FROM generate_series(1, :row_count) AS r, generate_series(1, :seats_per_row) AS n
+                """),
+            {
+                "id": self.object_id,
+                "row_count": spec["row_count"],
+                "seats_per_row": spec["seats_per_row"],
+            },
+        )
+        # The sale's timers commit with the event, and run in its mailbox
+        timers = []
+        if opens_at is not None and not on_sale:
+            timers.append((Event.open_sale, f"open-{self.object_id}", opens_at))
+        if closes_at is not None:
+            timers.append((Event.close_sale, f"close-{self.object_id}", closes_at))
+        for method, workflow_id, run_at in timers:
+            enqueue_in_transaction(
+                method,
+                self.object_id,
+                queue=LIFECYCLE,
+                partition_key=self.object_id,
+                workflow_id=workflow_id,
+                args=[],
+                run_at=run_at,
+            )
+
+    @ds.transaction(isolation_level="READ COMMITTED")
+    def _set_status(self, from_status: str, to_status: str) -> None:
+        ds.sql_session().execute(
+            sa.text(
+                "UPDATE tickets.events SET status = :to WHERE id = :id AND status = :from"
+            ),
+            {"id": self.object_id, "from": from_status, "to": to_status},
+        )
+
+    @ds.transaction(isolation_level="READ COMMITTED")
+    def _stop_sale(self) -> list[str]:
+        s = ds.sql_session()
+        # Waits for holds and checkouts reading the event to commit; after this, they see it cancelled
+        s.execute(
+            sa.text("UPDATE tickets.events SET status = 'cancelled' WHERE id = :id"),
+            {"id": self.object_id},
+        )
+        waiting = s.execute(
+            sa.text(
+                "SELECT id FROM tickets.holds WHERE event_id = :id AND status = 'held' FOR UPDATE"
+            ),
+            {"id": self.object_id},
+        ).scalars()
+        for hold_id in list(waiting):
+            _give_back(self.object_id, hold_id, "cancelled")
+        return list(
+            s.execute(
+                sa.text(
+                    "SELECT id FROM tickets.payments WHERE event_id = :id AND status = 'charged'"
+                ),
+                {"id": self.object_id},
+            ).scalars()
+        )
+
+    @ds.transaction(isolation_level="READ COMMITTED")
+    def _take_seats(
+        self,
+        hold_id: str,
+        customer: str,
+        seats: Optional[list[str]],
+        count: Optional[int],
+    ) -> dict[str, Any]:
+        s = ds.sql_session()
+        # FOR SHARE: holds don't block each other, but a cancellation waits for them
+        event = (
+            s.execute(
+                sa.text(
+                    "SELECT status, hold_seconds, per_customer_limit, price_cents "
+                    "FROM tickets.events WHERE id = :id FOR SHARE"
+                ),
+                {"id": self.object_id},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if event is None or event["status"] != "on_sale":
+            raise HoldRefused("not_on_sale", "Tickets for this event aren't on sale.")
+        wanted = len(seats) if seats else (count or 0)
+        limit = event["per_customer_limit"]
+        # The customer's allowance: one upsert both checks it and claims these seats
+        allowed = s.execute(
+            sa.text("""
+                INSERT INTO tickets.allocations AS a (event_id, customer, seats)
+                VALUES (:id, :customer, :n)
+                ON CONFLICT (event_id, customer) DO UPDATE SET seats = a.seats + EXCLUDED.seats
+                    WHERE a.seats + EXCLUDED.seats <= :limit
+                RETURNING seats
+                """),
+            {"id": self.object_id, "customer": customer, "n": wanted, "limit": limit},
+        ).scalar_one_or_none()
+        if wanted > limit or allowed is None:
+            raise HoldRefused(
+                "limit_exceeded", f"You can have at most {limit} seats for this event."
+            )
+        if seats:
+            # These seats. Every hold locks seats front to back, so buyers wanting overlapping
+            # seats never deadlock.
+            taken = s.execute(
+                sa.text("""
+                    WITH picked AS (
+                        SELECT id FROM tickets.seats
+                        WHERE event_id = :id AND id = ANY(:seats) AND status = 'available'
+                        ORDER BY row_index, number FOR UPDATE)
+                    UPDATE tickets.seats s SET status = 'held', hold_id = :hold
+                    FROM picked WHERE s.event_id = :id AND s.id = picked.id
+                    RETURNING s.id, s.row_index, s.number
+                    """),
+                {"id": self.object_id, "hold": hold_id, "seats": seats},
+            ).all()
+            if len(taken) < len(seats):
+                raise HoldRefused(
+                    "seats_unavailable", "Some of those seats were just taken."
+                )
+        else:
+            # The best seats left, skipping any another buyer is taking right now. If that
+            # leaves too few, let go of the seats and look again, waiting for the other buyers:
+            # two buyers who each skipped the other's seats would otherwise both be refused.
+            for locking in ("FOR UPDATE SKIP LOCKED", "FOR UPDATE"):
+                savepoint = s.begin_nested()
+                # The CTE picks the seats once: as an IN (...) subquery, Postgres may run a
+                # LIMIT ... SKIP LOCKED query more than once and take more than asked for
+                taken = s.execute(
+                    sa.text(f"""
+                        WITH picked AS (
+                            SELECT id FROM tickets.seats
+                            WHERE event_id = :id AND status = 'available'
+                            ORDER BY row_index, number LIMIT :n {locking})
+                        UPDATE tickets.seats s SET status = 'held', hold_id = :hold
+                        FROM picked WHERE s.event_id = :id AND s.id = picked.id
+                        RETURNING s.id, s.row_index, s.number
+                        """),
+                    {"id": self.object_id, "hold": hold_id, "n": wanted},
+                ).all()
+                if len(taken) == wanted:
+                    savepoint.commit()
+                    break
+                savepoint.rollback()  # releases its row locks too
+            else:
+                raise HoldRefused(
+                    "seats_unavailable",
+                    f"Only {len(taken)} seats are left." if taken else "Sold out.",
+                )
+        seat_ids = [r.id for r in sorted(taken, key=lambda r: (r.row_index, r.number))]
+        hold = (
+            s.execute(
+                sa.text("""
+                    INSERT INTO tickets.holds (id, event_id, customer, seats, status, expires_at)
+                    VALUES (:hold, :id, :customer, :seats, 'held',
+                            clock_timestamp() + make_interval(secs => :hold_seconds))
+                    RETURNING created_at, expires_at
+                    """),
+                {
+                    "hold": hold_id,
+                    "id": self.object_id,
+                    "customer": customer,
+                    "seats": seat_ids,
+                    "hold_seconds": event["hold_seconds"],
+                },
+            )
+            .mappings()
+            .one()
+        )
+        # The hold's expiry commits with it, so no hold is ever left without one
+        enqueue_in_transaction(
+            Event.expire,
+            self.object_id,
+            queue=CHECKOUT,
+            partition_key=hold_id,
+            workflow_id=f"expire-{hold_id}",
+            args=[hold_id],
+            run_at=hold["expires_at"],
+        )
+        return {
+            "id": hold_id,
+            "event_id": self.object_id,
+            "customer": customer,
+            "seats": seat_ids,
+            "status": "held",
+            "amount_cents": event["price_cents"] * len(seat_ids),
+            "created_at": hold["created_at"],
+            "expires_at": hold["expires_at"],
+        }
+
+    @ds.transaction(isolation_level="READ COMMITTED")
+    def _seconds_left(self, hold_id: str) -> float:
+        """How long a hold has before it expires: 0 if its time is up, or it has ended."""
+        return (
+            ds.sql_session()
+            .execute(
+                sa.text(
+                    "SELECT greatest(0, extract(epoch FROM expires_at - clock_timestamp()))"
+                    "::float8 FROM tickets.holds WHERE id = :hold AND status = 'held'"
+                ),
+                {"hold": hold_id},
+            )
+            .scalar_one_or_none()
+            or 0.0
+        )
+
+    @ds.transaction(isolation_level="READ COMMITTED")
+    def _release(self, hold_id: str, status: str) -> str:
+        current = (
+            ds.sql_session()
+            .execute(
+                sa.text("SELECT status FROM tickets.holds WHERE id = :hold FOR UPDATE"),
+                {"hold": hold_id},
+            )
+            .scalar_one_or_none()
+        )
+        if current is None:
+            return "released"
+        if current != "held":
+            return str(
+                current
+            )  # already checked out, given back, expired, or cancelled
+        _give_back(self.object_id, hold_id, status)
+        return status
+
+    @ds.transaction(isolation_level="READ COMMITTED")
+    def _start_checkout(self, hold_id: str) -> dict[str, Any]:
+        hold = (
+            ds.sql_session()
+            .execute(
+                sa.text("""
+                    SELECT h.status, h.customer, cardinality(h.seats) AS n,
+                           h.expires_at <= clock_timestamp() AS expired,
+                           e.status AS event_status, e.price_cents
+                    FROM tickets.holds h JOIN tickets.events e ON e.id = h.event_id
+                    WHERE h.id = :hold FOR UPDATE OF h
+                    """),
+                {"hold": hold_id},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if hold is None:
+            return {"outcome": "released"}
+        if hold["status"] == "purchased":
+            return {"outcome": "already_purchased"}
+        if hold["status"] != "held":
+            return {"outcome": hold["status"]}
+        if hold["expired"] or hold["event_status"] == "cancelled":
+            outcome = "expired" if hold["expired"] else "cancelled"
+            _give_back(self.object_id, hold_id, outcome)
+            return {"outcome": outcome}
+        ds.sql_session().execute(
+            sa.text("UPDATE tickets.holds SET status = 'paying' WHERE id = :hold"),
+            {"hold": hold_id},
+        )
+        return {"customer": hold["customer"], "amount": hold["price_cents"] * hold["n"]}
+
+    @ds.transaction(isolation_level="READ COMMITTED")
+    def _end_unpaid(self, hold_id: str, status: str) -> None:
+        _give_back(self.object_id, hold_id, status)
+
+    @ds.transaction(isolation_level="READ COMMITTED")
+    def _issue_tickets(self, hold_id: str, payment_id: str, charge_id: str) -> str:
+        s = ds.sql_session()
+        event_status = s.execute(
+            sa.text("SELECT status FROM tickets.events WHERE id = :id FOR SHARE"),
+            {"id": self.object_id},
+        ).scalar_one()
+        if event_status == "cancelled":
+            _give_back(self.object_id, hold_id, "cancelled")
+            return "cancelled"
+        hold = (
+            s.execute(
+                sa.text(
+                    "SELECT h.customer, h.seats, cardinality(h.seats) * e.price_cents AS amount "
+                    "FROM tickets.holds h JOIN tickets.events e ON e.id = h.event_id "
+                    "WHERE h.id = :hold FOR UPDATE OF h"
+                ),
+                {"hold": hold_id},
+            )
+            .mappings()
+            .one()
+        )
+        params = {
+            "payment": payment_id,
+            "id": self.object_id,
+            "hold": hold_id,
+            "customer": hold["customer"],
+            "seats": hold["seats"],
+            "amount": hold["amount"],
+            "charge": charge_id,
+        }
+        s.execute(
+            sa.text(
+                "INSERT INTO tickets.payments (id, event_id, hold_id, customer, amount_cents, "
+                "charge_id, status) VALUES (:payment, :id, :hold, :customer, :amount, :charge, 'charged')"
+            ),
+            params,
+        )
+        s.execute(
+            sa.text(
+                "INSERT INTO tickets.tickets (id, event_id, seat_id, customer, payment_id, status) "
+                "SELECT :payment || '-' || seat, :id, seat, :customer, :payment, 'valid' "
+                "FROM unnest(CAST(:seats AS text[])) AS seat"
+            ),
+            params,
+        )
+        s.execute(
+            sa.text("UPDATE tickets.seats SET status = 'sold' WHERE hold_id = :hold"),
+            params,
+        )
+        s.execute(
+            sa.text("UPDATE tickets.holds SET status = 'purchased' WHERE id = :hold"),
+            params,
+        )
+        return "purchased"
+
+    @ds.transaction(isolation_level="READ COMMITTED")
+    def _is_refundable(self, payment_id: str) -> bool:
+        return (
+            ds.sql_session()
+            .execute(
+                sa.text("SELECT status FROM tickets.payments WHERE id = :payment"),
+                {"payment": payment_id},
+            )
+            .scalar_one()
+            == "charged"
+        )
+
+    @ds.transaction(isolation_level="READ COMMITTED")
+    def _mark_refunded(self, payment_id: str) -> None:
+        s = ds.sql_session()
+        s.execute(
+            sa.text(
+                "UPDATE tickets.payments SET status = 'refunded', refunded_at = clock_timestamp() "
+                "WHERE id = :payment"
+            ),
+            {"payment": payment_id},
+        )
+        s.execute(
+            sa.text(
+                "UPDATE tickets.tickets SET status = 'refunded' WHERE payment_id = :payment"
+            ),
+            {"payment": payment_id},
+        )
+
+
+def new_event_id() -> str:
+    return f"ev-{uuid.uuid4().hex[:10]}"

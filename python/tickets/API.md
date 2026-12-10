@@ -1,0 +1,152 @@
+# Box Office API
+
+Every path is under `/api`; bodies and responses are JSON. Times are ISO 8601 strings in UTC.
+
+## Types
+
+```ts
+type EventStatus = "draft" | "on_sale" | "closed" | "cancelled";
+type SeatStatus = "available" | "held" | "sold";
+type HoldStatus =
+  | "held"        // seats reserved, waiting for checkout
+  | "paying"      // checkout is charging the card
+  | "purchased"   // tickets issued
+  | "expired"     // not checked out in time
+  | "released"    // given back by the customer
+  | "declined"    // card declined; seats released
+  | "cancelled";  // the event was cancelled
+
+interface EventSummary {
+  id: string;
+  name: string;
+  venue: string;
+  starts_at: string;
+  status: EventStatus;
+  price_cents: number;
+  row_count: number;
+  seats_per_row: number;
+  hold_seconds: number;
+  per_customer_limit: number;
+  opens_at: string | null;   // when the sale opens by itself, if scheduled
+  closes_at: string | null;  // when the sale closes by itself, if scheduled
+  created_at: string;
+  counts: { available: number; held: number; sold: number };
+}
+
+interface Seat {
+  id: string;          // "A-1": row letter, dash, seat number
+  row: string;         // "A"
+  number: number;      // 1
+  status: SeatStatus;
+  customer: string | null;  // holder or buyer, if any
+}
+
+interface Activity {
+  method: string;      // durable object method, e.g. "checkout", "expire", "refund", "cancel"
+  status: "ENQUEUED" | "PENDING" | "DELAYED";
+  count: number;
+}
+
+interface EventDetail extends EventSummary {
+  seats: Seat[];          // ordered by row, then number
+  activity: Activity[];   // the event's in-flight workflows, grouped
+  server_time: string;    // for countdowns that don't trust the browser clock
+}
+
+interface Hold {
+  id: string;
+  event_id: string;
+  customer: string;
+  seats: string[];
+  status: HoldStatus;
+  amount_cents: number;
+  created_at: string;
+  expires_at: string;
+}
+
+interface Ticket {
+  id: string;
+  event_id: string;
+  event_name: string;
+  seat: string;
+  customer: string;
+  status: "valid" | "refunded";
+  created_at: string;
+}
+
+interface Payment {
+  id: string;
+  customer: string;
+  seats: string[];
+  amount_cents: number;
+  status: "charged" | "refunded";
+  created_at: string;
+  refunded_at: string | null;
+}
+```
+
+Errors use FastAPI's shape: `{"detail": ...}`. A refused hold is `409` with
+`{"detail": {"reason": "seats_unavailable" | "limit_exceeded" | "not_on_sale", "message": string}}`;
+other errors carry a string `detail`. Unknown IDs are `404`.
+
+## Events
+
+| Method and path | Body | Response |
+|---|---|---|
+| `GET /api/events` | | `{"events": EventSummary[]}`, by `starts_at` |
+| `POST /api/events` | `NewEvent` | `EventSummary` |
+| `GET /api/events/{id}` | | `EventDetail` |
+| `POST /api/events/{id}/open` | | `EventSummary`; opens a `draft` sale, else no change |
+| `POST /api/events/{id}/close` | | `EventSummary`; closes an `on_sale` sale, else no change |
+| `POST /api/events/{id}/cancel` | | `202 {"status": "cancelling"}`; refunds run in the background. Cancelling again retries any that failed |
+| `GET /api/events/{id}/sales` | | `{"payments": Payment[]}`, newest first, at most 50 |
+
+```ts
+interface NewEvent {
+  name: string;               // 1..80 chars
+  venue: string;              // 1..80 chars
+  starts_at: string;
+  row_count: number;          // 1..26
+  seats_per_row: number;      // 1..40
+  price_cents: number;        // 0..100000
+  hold_seconds: number;       // 10..900
+  per_customer_limit: number; // 1..10
+  opens_at: string | null;    // null: open by hand; now or past: open right away
+  closes_at: string | null;   // null: close by hand; else must be after opens_at
+}
+```
+
+## Holds and checkout
+
+| Method and path | Body | Response |
+|---|---|---|
+| `POST /api/events/{id}/holds` | `NewHold` | `201 Hold`, or `409` as above |
+| `GET /api/events/{id}/holds?customer=NAME` | | `{"holds": Hold[]}`: that customer's `held` and `paying` holds |
+| `GET /api/holds/{id}` | | `Hold` |
+| `DELETE /api/holds/{id}` | | `Hold`: released if it was still `held` |
+| `POST /api/holds/{id}/checkout` | `{"card": string}` | `CheckoutResult` |
+
+```ts
+interface NewHold {
+  customer: string;            // 1..40 chars
+  seats?: string[] | null;     // these seats...
+  count?: number | null;       // ...or this many best available (1..10)
+  via?: "direct" | "mailbox";  // "mailbox" routes the hold through the event's mailbox, for comparison
+}
+
+interface CheckoutResult {
+  outcome: "purchased" | "declined" | "failed" | "expired" | "released" | "cancelled" | "already_purchased";
+  hold: Hold;
+  tickets: Ticket[];           // the tickets issued, if purchased
+}
+```
+
+The card `4000 0000 0000 0002` is declined; any other card number is charged. Checkout takes a
+second or two, as a real payment would. `failed` means that the payment provider couldn't be
+reached: the hold is `released`, and the card is refunded if it was charged after all.
+
+## Customers
+
+| Method and path | Response |
+|---|---|
+| `GET /api/customers/{name}/tickets` | `{"tickets": Ticket[]}`, newest first |

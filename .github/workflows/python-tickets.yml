@@ -1,0 +1,64 @@
+name: CI for Python Tickets
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+        - 'python/tickets/**'
+        - '.github/workflows/python-tickets.yml'
+  pull_request:
+    types:
+      - ready_for_review
+      - opened
+      - reopened
+      - synchronize
+    paths:
+      - 'python/tickets/**'
+      - '.github/workflows/python-tickets.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    services:
+      pgtest:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: dbos
+        options: >-
+          --name pgtest
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+      - name: Checkout demo app
+        uses: actions/checkout@v4
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install Dependencies
+        run: uv sync
+        working-directory: python/tickets
+
+      - name: Run Unit Tests
+        run: uv run pytest
+        working-directory: python/tickets
+        env:
+          DBOS_TEST_DATABASE_URL: postgresql+psycopg://postgres:dbos@localhost:5432/tickets_test
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build Frontend
+        run: npm ci && npm run build
+        working-directory: python/tickets/frontend

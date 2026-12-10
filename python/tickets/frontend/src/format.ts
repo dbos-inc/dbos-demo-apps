@@ -1,0 +1,46 @@
+import type { EventStatus } from './types';
+
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+export const money = (cents: number) =>
+  (cents / 100).toLocaleString([], { style: 'currency', currency: 'USD' });
+
+/** "Sat, Dec 12, 7:30 PM" */
+export const when = (iso: string) =>
+  new Date(iso).toLocaleString([], {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+
+/** "Dec 12" */
+export const day = (iso: string) =>
+  new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' });
+
+/** "Dec 12, 7:30:05 PM": for things that happen seconds apart */
+export const moment = (iso: string) =>
+  new Date(iso).toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+
+export const STATUS_LABELS: Record<EventStatus, string> = {
+  draft: 'Draft',
+  on_sale: 'On sale',
+  closed: 'Closed',
+  cancelled: 'Cancelled',
+};
+
+/** Order seat IDs like "A-2" before "A-10" */
+export function compareSeats(a: string, b: string) {
+  const [rowA, numA] = a.split('-');
+  const [rowB, numB] = b.split('-');
+  return rowA === rowB ? Number(numA) - Number(numB) : rowA < rowB ? -1 : 1;
+}
+
+export const seatList = (seats: string[]) => [...seats].sort(compareSeats).join(', ');

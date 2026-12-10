@@ -1,0 +1,319 @@
+"""The Event durable object, called directly, without the HTTP API."""
+
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+import pytest
+from dbos import DBOS, SetWorkflowID, WorkflowHandle
+
+import event as event_module
+import payments
+from db import ds
+from event import Event, for_hold, in_mailbox, new_event_id
+from payments import DECLINED_CARD, tokenize_card
+from tests.conftest import eventually, sql
+
+CARD = "4242 4242 4242 4242"
+
+
+def new_event(**spec: Any) -> Event:
+    event = Event.ref(new_event_id())
+    in_mailbox(
+        event.create,
+        {
+            "name": "Test night",
+            "venue": "The Hall",
+            "starts_at": datetime.now(timezone.utc) + timedelta(days=30),
+            "row_count": 2,
+            "seats_per_row": 5,
+            "price_cents": 2500,
+            "hold_seconds": 60,
+            "per_customer_limit": 4,
+            "opens_at": datetime.now(timezone.utc),
+            "closes_at": None,
+            **spec,
+        },
+    ).get_result()
+    return event
+
+
+def status(event: Event) -> str:
+    return sql("SELECT status FROM tickets.events WHERE id = :id", id=event.object_id)[
+        0
+    ][0]
+
+
+def seats(event: Event) -> dict[str, str]:
+    rows = sql(
+        "SELECT id, status FROM tickets.seats WHERE event_id = :id", id=event.object_id
+    )
+    return dict(rows)
+
+
+def hold_status(hold_id: str) -> str:
+    return sql("SELECT status FROM tickets.holds WHERE id = :id", id=hold_id)[0][0]
+
+
+def allowance(event: Event, customer: str) -> int:
+    rows = sql(
+        "SELECT seats FROM tickets.allocations WHERE event_id = :id AND customer = :c",
+        id=event.object_id,
+        c=customer,
+    )
+    return rows[0][0] if rows else 0
+
+
+def start_checkout(event: Event, hold_id: str, card: str = CARD) -> WorkflowHandle[str]:
+    return for_hold(event.checkout, hold_id, f"checkout-{hold_id}", tokenize_card(card))
+
+
+def checkout(event: Event, hold_id: str, card: str = CARD) -> str:
+    return start_checkout(event, hold_id, card).get_result()
+
+
+def test_hold_and_buy(dbos: None) -> None:
+    event = new_event()
+    assert status(event) == "on_sale"
+
+    hold = event.hold("ada", ["A-1", "A-2"], None)["hold"]
+    assert hold["seats"] == ["A-1", "A-2"]
+    assert hold["amount_cents"] == 5000
+    # Someone else can't have a seat that's held
+    refused = event.hold("bob", ["A-2", "A-3"], None)["refused"]
+    assert refused["reason"] == "seats_unavailable"
+    # ...and a refused hold takes nothing, not even the seat that was free
+    assert seats(event)["A-3"] == "available"
+    assert allowance(event, "bob") == 0
+
+    assert checkout(event, hold["id"]) == "purchased"
+    assert seats(event)["A-1"] == seats(event)["A-2"] == "sold"
+    assert sql(
+        "SELECT seat_id FROM tickets.tickets WHERE payment_id = :p ORDER BY seat_id",
+        p=f"checkout-{hold['id']}",
+    ) == [("A-1",), ("A-2",)]
+    # Checking out again runs nothing: it's the same workflow, with the same outcome
+    assert checkout(event, hold["id"]) == "purchased"
+    assert sql("SELECT count(*) FROM provider.charges")[0][0] == 1
+
+
+def test_best_available(dbos: None) -> None:
+    event = new_event(per_customer_limit=6)
+    first = event.hold("ada", None, 3)["hold"]
+    second = event.hold("bob", None, 3)["hold"]
+    assert first["seats"] == ["A-1", "A-2", "A-3"]
+    assert second["seats"] == ["A-4", "A-5", "B-1"]
+    refused = event.hold("cy", None, 5)["refused"]
+    assert (refused["reason"], refused["message"]) == (
+        "seats_unavailable",
+        "Only 4 seats are left.",
+    )
+
+
+def test_declined_card(dbos: None) -> None:
+    event = new_event()
+    hold = event.hold("ada", None, 2)["hold"]
+    assert checkout(event, hold["id"], DECLINED_CARD) == "declined"
+    assert hold_status(hold["id"]) == "declined"
+    assert set(seats(event).values()) == {"available"}
+    assert allowance(event, "ada") == 0
+
+
+def test_per_customer_limit(dbos: None) -> None:
+    event = new_event(per_customer_limit=4)
+    hold = event.hold("ada", None, 3)["hold"]
+    assert event.hold("ada", None, 2)["refused"]["reason"] == "limit_exceeded"
+    assert event.hold("ada", None, 5)["refused"]["reason"] == "limit_exceeded"
+    # Giving seats back makes room again
+    for_hold(event.release, hold["id"], f"give-back-{hold['id']}").get_result()
+    assert hold_status(hold["id"]) == "released"
+    assert allowance(event, "ada") == 0
+    assert "hold" in event.hold("ada", None, 4)
+
+
+def test_hold_expires(dbos: None) -> None:
+    event = new_event(hold_seconds=3)
+    hold = event.hold("ada", None, 2)["hold"]
+    # The hold's expiry was enqueued in the hold's own transaction, to run when it's due
+    expiry = DBOS.retrieve_workflow(f"expire-{hold['id']}")
+    assert expiry.get_status().status == "DELAYED"
+    assert expiry.get_result() == "expired"
+    assert hold_status(hold["id"]) == "expired"
+    assert set(seats(event).values()) == {"available"}
+    assert allowance(event, "ada") == 0
+    assert checkout(event, hold["id"]) == "expired"
+
+
+def test_expiry_that_starts_early(dbos: None) -> None:
+    event = new_event(hold_seconds=3)
+    hold = event.hold("ada", None, 2)["hold"]
+    # As if the app server's clock were ahead of the database's
+    early = for_hold(event.expire, hold["id"], "early")
+    assert early.get_result() == "held"
+    assert hold_status(hold["id"]) == "held"
+    # It tries again when the hold's time is up. Cancel the usual expiry, so it's the one.
+    DBOS.cancel_workflow(f"expire-{hold['id']}")
+    eventually(lambda: hold_status(hold["id"]) == "expired")
+    expired_at = sql("SELECT clock_timestamp()")[0][0]
+    assert expired_at >= hold["expires_at"]
+
+
+def test_refused_hold_enqueues_no_expiry(dbos: None) -> None:
+    event = new_event()
+    event.hold("ada", ["A-1"], None)
+    with SetWorkflowID("refused-hold"):
+        assert "refused" in event.hold("bob", ["A-1"], None)
+    # The expiry's enqueue rolled back with the rest of the hold
+    assert DBOS.list_workflows(workflow_ids=["expire-refused-hold"]) == []
+
+
+def test_concurrent_holds(dbos: None) -> None:
+    event = new_event(row_count=3, seats_per_row=10, per_customer_limit=2)
+
+    def buy(n: int) -> dict[str, Any]:
+        return event.hold(f"buyer-{n}", None, 2)
+
+    with ThreadPoolExecutor(20) as pool:
+        results = list(pool.map(buy, range(20)))
+    holds = [r["hold"] for r in results if "hold" in r]
+    # 30 seats, 2 per hold: 15 holds, and every one got exactly the seats it asked for
+    assert len(holds) == 15
+    assert all(len(h["seats"]) == 2 for h in holds)
+    taken = [s for h in holds for s in h["seats"]]
+    assert len(set(taken)) == 30
+    assert all(
+        r["refused"]["reason"] == "seats_unavailable" for r in results if "refused" in r
+    )
+
+
+def test_best_available_waits_for_locked_seats(dbos: None) -> None:
+    event = new_event(row_count=1, seats_per_row=2)
+    # Another buyer has one of the last two seats locked, but doesn't end up taking it
+    with ThreadPoolExecutor(1) as pool, ds.engine.connect() as other:
+        other.exec_driver_sql("SELECT 1 FROM tickets.seats WHERE id = 'A-2' FOR UPDATE")
+        holding = pool.submit(event.hold, "ada", None, 2)
+        time.sleep(1)
+        refused_early = holding.done()
+        other.rollback()
+        assert not refused_early
+        assert holding.result()["hold"]["seats"] == ["A-1", "A-2"]
+
+
+def test_scheduled_sale(dbos: None) -> None:
+    now = datetime.now(timezone.utc)
+    event = new_event(
+        opens_at=now + timedelta(seconds=2), closes_at=now + timedelta(seconds=4)
+    )
+    assert status(event) == "draft"
+    assert event.hold("ada", None, 1)["refused"]["reason"] == "not_on_sale"
+    # The sale's timers are the event's own workflows, waiting to run
+    timers = DBOS.list_workflows(
+        object_name="Event", object_id=event.object_id, status="DELAYED"
+    )
+    assert sorted(w.workflow_id for w in timers) == [
+        f"close-{event.object_id}",
+        f"open-{event.object_id}",
+    ]
+    eventually(lambda: status(event) == "on_sale")
+    eventually(lambda: status(event) == "closed")
+
+
+def test_cancel_refunds_everyone(dbos: None) -> None:
+    event = new_event()
+    bought = [event.hold(c, None, 2)["hold"] for c in ("ada", "bob")]
+    for hold in bought:
+        assert checkout(event, hold["id"]) == "purchased"
+    waiting = event.hold("cy", None, 1)["hold"]
+
+    assert in_mailbox(event.cancel).get_result() == 2
+    assert status(event) == "cancelled"
+    assert hold_status(waiting["id"]) == "cancelled"
+    assert sql("SELECT DISTINCT status FROM tickets.payments") == [("refunded",)]
+    assert sql("SELECT DISTINCT status FROM tickets.tickets") == [("refunded",)]
+    assert sql("SELECT DISTINCT refunded FROM provider.charges") == [(True,)]
+    assert event.hold("dee", None, 1)["refused"]["reason"] == "not_on_sale"
+
+
+def test_cancel_during_checkout(dbos: None) -> None:
+    event = new_event()
+    hold = event.hold("ada", None, 2)["hold"]
+    paying = start_checkout(event, hold["id"])
+    eventually(lambda: hold_status(hold["id"]) == "paying")
+    # Cancelled while the card is being charged: the checkout refunds the charge itself
+    in_mailbox(event.cancel).get_result()
+    assert paying.get_result() == "cancelled"
+    assert hold_status(hold["id"]) == "cancelled"
+    assert sql("SELECT count(*) FROM tickets.tickets")[0][0] == 0
+    eventually(lambda: sql("SELECT refunded FROM provider.charges") == [(True,)])
+    assert set(seats(event).values()) == {"available"}
+
+
+def test_charge_retries(dbos: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    event = new_event()
+    hold = event.hold("ada", None, 2)["hold"]
+    charge, attempts = payments.provider_charge, []
+
+    def times_out_once(*args: Any) -> dict[str, Any]:
+        attempts.append(args)
+        result = charge(*args)
+        if len(attempts) == 1:
+            raise TimeoutError(
+                "The provider charged the card, but didn't say so in time"
+            )
+        return result
+
+    monkeypatch.setattr(payments, "provider_charge", times_out_once)
+    assert checkout(event, hold["id"]) == "purchased"
+    assert len(attempts) == 2
+    assert sql("SELECT refunded FROM provider.charges") == [(False,)]
+
+
+def test_charge_fails(dbos: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    event = new_event()
+    hold = event.hold("ada", None, 2)["hold"]
+    charge = payments.provider_charge
+
+    def always_times_out(*args: Any) -> dict[str, Any]:
+        charge(*args)
+        raise TimeoutError("The provider charged the card, but didn't say so in time")
+
+    monkeypatch.setattr(payments, "provider_charge", always_times_out)
+    assert checkout(event, hold["id"]) == "failed"
+    # The customer gets their money back, and everyone else can buy the seats
+    assert hold_status(hold["id"]) == "released"
+    assert set(seats(event).values()) == {"available"}
+    assert allowance(event, "ada") == 0
+    eventually(lambda: sql("SELECT refunded FROM provider.charges") == [(True,)])
+
+
+def test_cancel_again_retries_refunds(
+    dbos: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    event = new_event()
+    for customer in ("ada", "bob"):
+        hold = event.hold(customer, None, 1)["hold"]
+        assert checkout(event, hold["id"]) == "purchased"
+
+    refund = event_module.refund_charge
+    failing = checkout_id = f"checkout-{hold['id']}"
+
+    def refund_unless_failing(payment_id: str) -> None:
+        if payment_id == failing:
+            raise TimeoutError("The refund's retries ran out")
+        refund(payment_id)
+
+    monkeypatch.setattr(event_module, "refund_charge", refund_unless_failing)
+    with pytest.raises(TimeoutError):
+        in_mailbox(event.cancel).get_result()
+    payment_status = "SELECT status FROM tickets.payments WHERE id = :id"
+    assert sql(payment_status, id=checkout_id) == [("charged",)]
+    # The other refund may still be running
+    count = "SELECT count(*) FROM tickets.payments WHERE status = 'refunded'"
+    eventually(lambda: sql(count) == [(1,)])
+
+    failing = ""
+    # Only the payment that's left is refunded
+    assert in_mailbox(event.cancel).get_result() == 1
+    assert sql("SELECT DISTINCT status FROM tickets.payments") == [("refunded",)]
+    assert sql("SELECT DISTINCT refunded FROM provider.charges") == [(True,)]
