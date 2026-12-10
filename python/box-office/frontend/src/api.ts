@@ -7,6 +7,7 @@ import type {
   NewHold,
   Payment,
   Ticket,
+  Waiter,
 } from './types';
 
 export class ApiError extends Error {
@@ -69,6 +70,16 @@ export const api = {
   cancel: (id: string) => request<{ status: string }>('POST', `/events/${enc(id)}/cancel`),
   sales: (id: string) =>
     request<{ payments: Payment[] }>('GET', `/events/${enc(id)}/sales`).then((r) => r.payments),
+
+  sendCrowd: (id: string) => request<{ status: string }>('POST', `/events/${enc(id)}/crowd`),
+
+  joinWaitlist: (eventId: string, waiter: Waiter) =>
+    request<{ waitlist: Waiter[] }>('POST', `/events/${enc(eventId)}/waitlist`, waiter),
+  leaveWaitlist: (eventId: string, customer: string) =>
+    request<{ waitlist: Waiter[] }>(
+      'DELETE',
+      `/events/${enc(eventId)}/waitlist?customer=${enc(customer)}`,
+    ),
 
   hold: (eventId: string, hold: NewHold) =>
     request<Hold>('POST', `/events/${enc(eventId)}/holds`, hold),

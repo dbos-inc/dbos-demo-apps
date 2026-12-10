@@ -1,9 +1,15 @@
 """An event's box office, as a DBOS durable object.
 
-Each event is one Event object, addressed by the event's ID. Its state isn't kept in the
-object: it is the event's rows in the box office's own tables (events, seats, holds,
-payments, tickets), which the rest of the app reads with plain SQL. The object's methods
-are the only code that changes those rows.
+Each event is one Event object, addressed by the event's ID. It has two kinds of state:
+
+- Outside the object: the event's rows in the box office's own tables (events, seats, holds,
+  payments, tickets), which the rest of the app reads with plain SQL. The object's methods
+  are the only code that changes those rows.
+- Inside the object: its waitlist, in self.state. Nothing else in the app needs it, except
+  by asking the object.
+
+The two never commit together, so nothing that must always agree is split between them. Where
+a method changes both, it's the workflow that makes sure that both changes happen.
 
 What makes the object interesting is that its methods don't all run one at a time.
 Each runs with the concurrency its rule needs:
@@ -12,8 +18,8 @@ Each runs with the concurrency its rule needs:
   Postgres keep two of them off the same seat.
 - checkout, release and expire run one at a time per hold, on a queue partitioned by hold
   ID, so a hold can't expire while its card is being charged.
-- create, open_sale, close_sale and cancel run one at a time per event, on a queue
-  partitioned by event ID: the event's mailbox.
+- create, open_sale, close_sale, cancel and the waitlist's methods run one at a time per
+  event, on a queue partitioned by event ID: the event's mailbox.
 
 Because holds and checkouts don't wait in the mailbox, the mailbox alone can't keep them
 away from a cancellation. The database does: taking seats and issuing tickets each read the
@@ -38,8 +44,8 @@ from dbos import (
 from db import ds
 from payments import charge_card, refund_charge
 
-# One lifecycle change at a time per event: the event's mailbox
-LIFECYCLE = "box-office-lifecycle"
+# One call at a time per event: the event's mailbox
+MAILBOX = "box-office-mailbox"
 # One checkout, give-back or expiry at a time per hold
 CHECKOUT = "box-office-checkout"
 # Refunds, several at a time
@@ -47,7 +53,7 @@ REFUNDS = "box-office-refunds"
 
 
 def register_queues() -> None:
-    DBOS.register_queue(LIFECYCLE, partition_concurrency=1, polling_interval_sec=0.1)
+    DBOS.register_queue(MAILBOX, partition_concurrency=1, polling_interval_sec=0.1)
     DBOS.register_queue(CHECKOUT, partition_concurrency=1, polling_interval_sec=0.1)
     DBOS.register_queue(REFUNDS, worker_concurrency=10, polling_interval_sec=0.2)
 
@@ -55,15 +61,21 @@ def register_queues() -> None:
 def in_mailbox(method: Callable[..., Any], *args: Any) -> WorkflowHandle[Any]:
     """Run an event method in the event's mailbox, after the calls already waiting there."""
     with SetEnqueueOptions(queue_partition_key=method.__self__.object_id):
-        return DBOS.enqueue_workflow(LIFECYCLE, method, *args)
+        return DBOS.enqueue_workflow(MAILBOX, method, *args)
 
 
 def for_hold(
-    method: Callable[..., Any], hold_id: str, workflow_id: str, *args: Any
+    method: Callable[..., Any],
+    hold_id: str,
+    workflow_id: str,
+    *args: Any,
+    delay_seconds: Optional[float] = None,
 ) -> WorkflowHandle[Any]:
     """Run an event method on a hold, after any other call on that hold. Calls with the
     same workflow ID run once: a repeated request gets the first one's handle."""
-    with SetWorkflowID(workflow_id), SetEnqueueOptions(queue_partition_key=hold_id):
+    with SetWorkflowID(workflow_id), SetEnqueueOptions(
+        queue_partition_key=hold_id, delay_seconds=delay_seconds
+    ):
         return DBOS.enqueue_workflow(CHECKOUT, method, hold_id, *args)
 
 
@@ -74,6 +86,22 @@ class HoldRefused(Exception):
         super().__init__(reason, message)
         self.reason = reason
         self.message = message
+
+    def result(self) -> dict[str, Any]:
+        """The refusal, as a method's result."""
+        return {"refused": {"reason": self.reason, "message": self.message}}
+
+
+NOT_ON_SALE = HoldRefused("not_on_sale", "Tickets for this event aren't on sale.")
+WAITLIST = HoldRefused(
+    "waitlist", "Other buyers are waiting for seats. Join the waitlist to get in line."
+)
+
+
+def over_limit(limit: int) -> HoldRefused:
+    return HoldRefused(
+        "limit_exceeded", f"You can have at most {limit} seats for this event."
+    )
 
 
 def enqueue_in_transaction(
@@ -146,6 +174,15 @@ def _give_back(event_id: str, hold_id: str, status: str) -> None:
 
 @DBOS.durable_object("Event")
 class Event(DurableObject):
+    # ---- The state inside the object ----
+
+    def waitlist(self) -> list[dict[str, Any]]:
+        """The customers waiting for seats, the first in line first, and how many each wants.
+
+        Only methods in the mailbox change it, so one can read it and write it back without
+        another changing it in between."""
+        return self.state.get("waitlist", default=[])
+
     # ---- In the mailbox: one at a time per event ----
 
     @DBOS.workflow()
@@ -160,6 +197,7 @@ class Event(DurableObject):
     @DBOS.workflow()
     def close_sale(self) -> None:
         self._set_status("on_sale", "closed")
+        self.state.clear("waitlist")
 
     @DBOS.workflow()
     def cancel(self) -> int:
@@ -167,6 +205,7 @@ class Event(DurableObject):
         If a refund fails, so does this; cancelling again refunds the payments that are left.
         """
         payment_ids = self._stop_sale()
+        self.state.clear("waitlist")
         # Each refund's workflow ID comes from this workflow's, so a recovered cancellation
         # waits for the refunds it already started, but cancelling again starts new ones
         handles = [
@@ -177,6 +216,59 @@ class Event(DurableObject):
             handle.get_result()
         return len(payment_ids)
 
+    @DBOS.workflow()
+    def join_waitlist(self, customer: str, count: int) -> dict[str, Any]:
+        """Wait in line for up to this many seats. Returns {"waitlist": ...}, without the
+        customer if there were seats for them after all, or {"refused": ...}."""
+        sale = self._sale_for(customer)
+        if not sale["on_sale"]:
+            return NOT_ON_SALE.result()
+        if sale["room"] <= 0:
+            return over_limit(sale["limit"]).result()
+        waitlist = self.waitlist()
+        # Someone who's already in line keeps their place
+        waiting = next((w for w in waitlist if w["customer"] == customer), None)
+        if waiting is None:
+            waitlist.append({"customer": customer, "count": count})
+        else:
+            waiting["count"] = count
+        self.state.set("waitlist", waitlist)
+        # Seats may have come back since the customer saw that there were none
+        self._offer_free_seats()
+        return {"waitlist": self.waitlist()}
+
+    @DBOS.workflow()
+    def leave_waitlist(self, customer: str) -> None:
+        waitlist = self.waitlist()
+        self.state.set("waitlist", [w for w in waitlist if w["customer"] != customer])
+        # The customers behind them may want seats that they didn't
+        self._offer_free_seats()
+
+    @DBOS.workflow()
+    def offer_seats(self) -> None:
+        """Hold the seats that have come back for the customers at the front of the line."""
+        self._offer_free_seats()
+
+    def _offer_free_seats(self) -> None:
+        waitlist = self.waitlist()
+        while waitlist:
+            first = waitlist[0]
+            sale = self._sale_for(first["customer"])
+            if not sale["on_sale"] or sale["free"] == 0:
+                return
+            if sale["room"] > 0:
+                count = min(first["count"], sale["free"], sale["room"])
+                # A customer is in line only once, so this names one offer
+                hold_id = f"{DBOS.workflow_id}-offer-{len(waitlist)}"
+                try:
+                    self._take_seats(hold_id, first["customer"], None, count)
+                except HoldRefused:
+                    continue  # something changed since we looked, so look again
+            # If the app crashes right here, the customer has their seats but is still in line.
+            # The workflow recovers, finds that it has already held the seats, and goes on.
+            waitlist = waitlist[1:]
+            self.state.set("waitlist", waitlist)
+
     # ---- Concurrent: any number at once ----
 
     @DBOS.workflow()
@@ -185,10 +277,14 @@ class Event(DurableObject):
     ) -> dict[str, Any]:
         """Hold seats for a customer: these seats, or this many of the best available.
         Returns {"hold": ...} or {"refused": {"reason": ..., "message": ...}}."""
+        # Any seats that are free belong to the customers in line. This doesn't wait in the
+        # mailbox, so someone may join the line after it looks, but then it was here first.
+        if self.waitlist():
+            return WAITLIST.result()
         try:
             return {"hold": self._take_seats(DBOS.workflow_id, customer, seats, count)}
         except HoldRefused as e:
-            return {"refused": {"reason": e.reason, "message": e.message}}
+            return e.result()
 
     @DBOS.workflow()
     def refund(self, payment_id: str) -> None:
@@ -209,6 +305,8 @@ class Event(DurableObject):
         """Charge for a hold and issue its tickets. Returns the outcome."""
         started = self._start_checkout(hold_id)
         if "outcome" in started:
+            if started["outcome"] == "expired":
+                self._seats_came_back()
             return started["outcome"]
         # The workflow ID is the idempotency key, so a recovered checkout never charges twice
         payment_id = DBOS.workflow_id
@@ -221,10 +319,12 @@ class Event(DurableObject):
             # the seats back on sale, and refund the charge if there is one. The refund is its
             # own workflow, so it can keep trying without anyone waiting for it.
             self._end_unpaid(hold_id, "released")
+            self._seats_came_back()
             DBOS.enqueue_workflow(REFUNDS, self.void, payment_id)
             return "failed"
         if not charge["ok"]:
             self._end_unpaid(hold_id, "declined")
+            self._seats_came_back()
             return "declined"
         outcome = self._issue_tickets(hold_id, payment_id, charge["charge_id"])
         if outcome == "cancelled":
@@ -235,7 +335,10 @@ class Event(DurableObject):
     @DBOS.workflow()
     def release(self, hold_id: str) -> str:
         """Give back a hold, unless it has been checked out. Returns the hold's status."""
-        return self._release(hold_id, "released")
+        status = self._release(hold_id, "released")
+        if status == "released":
+            self._seats_came_back()
+        return status
 
     @DBOS.workflow()
     def expire(self, hold_id: str) -> str:
@@ -249,7 +352,18 @@ class Event(DurableObject):
             ):
                 DBOS.enqueue_workflow(CHECKOUT, self.expire, hold_id)
             return "held"
-        return self._release(hold_id, "expired")
+        status = self._release(hold_id, "expired")
+        if status == "expired":
+            self._seats_came_back()
+        return status
+
+    def _seats_came_back(self) -> None:
+        """Have the mailbox offer the seats that are free again to the waitlist, if there is
+        one. Someone joining it adds themselves and then looks for seats; this comes after the
+        seats are free, and then looks for them. So at least one of the two sees the other.
+        """
+        if self.waitlist():
+            in_mailbox(self.offer_seats)
 
     # ---- Transactions on the box office's tables ----
 
@@ -290,7 +404,7 @@ class Event(DurableObject):
             enqueue_in_transaction(
                 method,
                 self.object_id,
-                queue=LIFECYCLE,
+                queue=MAILBOX,
                 partition_key=self.object_id,
                 workflow_id=workflow_id,
                 args=[],
@@ -353,7 +467,7 @@ class Event(DurableObject):
             .one_or_none()
         )
         if event is None or event["status"] != "on_sale":
-            raise HoldRefused("not_on_sale", "Tickets for this event aren't on sale.")
+            raise NOT_ON_SALE
         wanted = len(seats) if seats else (count or 0)
         limit = event["per_customer_limit"]
         # The customer's allowance: one upsert both checks it and claims these seats
@@ -368,9 +482,7 @@ class Event(DurableObject):
             {"id": self.object_id, "customer": customer, "n": wanted, "limit": limit},
         ).scalar_one_or_none()
         if wanted > limit or allowed is None:
-            raise HoldRefused(
-                "limit_exceeded", f"You can have at most {limit} seats for this event."
-            )
+            raise over_limit(limit)
         if seats:
             # These seats. Every hold locks seats front to back, so buyers wanting overlapping
             # seats never deadlock.
@@ -459,6 +571,29 @@ class Event(DurableObject):
             "created_at": hold["created_at"],
             "expires_at": hold["expires_at"],
         }
+
+    @ds.transaction(isolation_level="READ COMMITTED")
+    def _sale_for(self, customer: str) -> dict[str, Any]:
+        """Whether the event is on sale, how many of its seats are free, and how many more of
+        them this customer may have."""
+        sale = (
+            ds.sql_session()
+            .execute(
+                sa.text("""
+                    SELECT e.status = 'on_sale' AS on_sale, e.per_customer_limit AS limit,
+                           e.per_customer_limit - coalesce(a.seats, 0) AS room,
+                           (SELECT count(*) FROM box_office.seats s
+                            WHERE s.event_id = e.id AND s.status = 'available') AS free
+                    FROM box_office.events e LEFT JOIN box_office.allocations a
+                        ON a.event_id = e.id AND a.customer = :customer
+                    WHERE e.id = :id
+                    """),
+                {"id": self.object_id, "customer": customer},
+            )
+            .mappings()
+            .one()
+        )
+        return dict(sale)
 
     @ds.transaction(isolation_level="READ COMMITTED")
     def _seconds_left(self, hold_id: str) -> float:

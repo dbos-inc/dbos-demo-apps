@@ -74,6 +74,31 @@ def checkout(event: Event, hold_id: str, card: str = CARD) -> str:
     return start_checkout(event, hold_id, card).get_result()
 
 
+def line(event: Event) -> list[tuple[str, int]]:
+    return [(w["customer"], w["count"]) for w in event.waitlist()]
+
+
+def open_seats(event: Event, customer: str) -> list[str]:
+    """The seats being held for a customer."""
+    return [
+        row[0]
+        for row in sql(
+            "SELECT unnest(seats) FROM box_office.holds "
+            "WHERE event_id = :id AND customer = :c AND status = 'held' ORDER BY 1",
+            id=event.object_id,
+            c=customer,
+        )
+    ]
+
+
+def join(event: Event, customer: str, count: int) -> dict[str, Any]:
+    return in_mailbox(event.join_waitlist, customer, count).get_result()
+
+
+def give_back(event: Event, hold_id: str) -> str:
+    return for_hold(event.release, hold_id, f"give-back-{hold_id}").get_result()
+
+
 def test_hold_and_buy(dbos: None) -> None:
     event = new_event()
     assert status(event) == "on_sale"
@@ -320,3 +345,89 @@ def test_cancel_again_retries_refunds(
     assert in_mailbox(event.cancel).get_result() == 1
     assert sql("SELECT DISTINCT status FROM box_office.payments") == [("refunded",)]
     assert sql("SELECT DISTINCT refunded FROM provider.charges") == [(True,)]
+
+
+def test_waitlist(dbos: None) -> None:
+    event = new_event(row_count=1, seats_per_row=4)
+    ada, bob = [event.hold(c, None, 2)["hold"] for c in ("ada", "bob")]
+    for customer, count in (("cy", 2), ("dee", 1), ("eve", 2)):
+        join(event, customer, count)
+    assert line(event) == [("cy", 2), ("dee", 1), ("eve", 2)]
+    # Joining again keeps your place
+    assert "waitlist" in join(event, "dee", 2)
+    assert line(event) == [("cy", 2), ("dee", 2), ("eve", 2)]
+    in_mailbox(event.leave_waitlist, "dee").get_result()
+    assert line(event) == [("cy", 2), ("eve", 2)]
+
+    # The first in line gets the seats, and nobody else can
+    give_back(event, ada["id"])
+    eventually(lambda: line(event) == [("eve", 2)])
+    assert open_seats(event, "cy") == ["A-1", "A-2"]
+    assert event.hold("fay", None, 1)["refused"]["reason"] == "waitlist"
+
+    # A declined card gives seats back too
+    assert checkout(event, bob["id"], DECLINED_CARD) == "declined"
+    eventually(lambda: line(event) == [])
+    assert open_seats(event, "eve") == ["A-3", "A-4"]
+    # With nobody in line, anyone can ask for seats again
+    assert event.hold("fay", None, 1)["refused"]["reason"] == "seats_unavailable"
+
+
+def test_waitlist_offer_expires(dbos: None) -> None:
+    event = new_event(row_count=1, seats_per_row=2, hold_seconds=3)
+    event.hold("ada", None, 2)
+    for customer in ("bob", "cy"):
+        join(event, customer, 2)
+    # Each hold in turn isn't paid for, so the seats go down the line
+    for customer, left in (("bob", [("cy", 2)]), ("cy", [])):
+        eventually(lambda: open_seats(event, customer) == ["A-1", "A-2"])
+        eventually(lambda: line(event) == left)
+    eventually(lambda: set(seats(event).values()) == {"available"})
+
+
+def test_waitlist_shares_out_what_there_is(dbos: None) -> None:
+    event = new_event(row_count=1, seats_per_row=4, per_customer_limit=3)
+    ada = event.hold("ada", None, 3)["hold"]
+    event.hold("bob", None, 1)
+    # Bob may have only two more, whatever he asks for
+    join(event, "bob", 3)
+    join(event, "cy", 3)
+    give_back(event, ada["id"])
+    eventually(lambda: line(event) == [])
+    # Cy wanted three, but there was only one left
+    assert open_seats(event, "bob") == ["A-1", "A-2", "A-4"]
+    assert open_seats(event, "cy") == ["A-3"]
+
+
+def test_joining_when_there_are_seats(dbos: None) -> None:
+    event = new_event()
+    # There's no need to wait
+    assert join(event, "ada", 2) == {"waitlist": []}
+    assert open_seats(event, "ada") == ["A-1", "A-2"]
+    assert join(event, "ada", 2) == {"waitlist": []}
+    assert join(event, "ada", 1)["refused"]["reason"] == "limit_exceeded"
+
+
+def test_waitlist_ends_with_the_sale(dbos: None) -> None:
+    for end in ("close_sale", "cancel"):
+        event = new_event(row_count=1, seats_per_row=1)
+        event.hold("ada", None, 1)
+        join(event, "bob", 1)
+        assert line(event) == [("bob", 1)]
+        in_mailbox(getattr(event, end)).get_result()
+        assert line(event) == []
+        assert join(event, "bob", 1)["refused"]["reason"] == "not_on_sale"
+        assert open_seats(event, "bob") == []
+
+
+def test_waitlist_joined_by_a_crowd(dbos: None) -> None:
+    """Seats come back while people are still joining. Nobody is left waiting for free seats."""
+    event = new_event(row_count=1, seats_per_row=10, per_customer_limit=2)
+    holds = [event.hold(f"buyer-{n}", None, 2)["hold"] for n in range(5)]
+    with ThreadPoolExecutor(10) as pool:
+        for n, hold in enumerate(holds):
+            pool.submit(join, event, f"waiter-{n}", 2)
+            pool.submit(give_back, event, hold["id"])
+    eventually(lambda: line(event) == [])
+    for n in range(5):
+        assert len(open_seats(event, f"waiter-{n}")) == 2

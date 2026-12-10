@@ -247,7 +247,7 @@ export function Order({ event, customer, picked, room, offset, onClear, onChange
           room={room}
           more={shown.length > 0}
           onClear={onClear}
-          onHeld={() => {
+          onChanged={() => {
             refresh();
             onChanged();
           }}

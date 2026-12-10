@@ -42,9 +42,15 @@ export interface Activity {
   count: number;
 }
 
+export interface Waiter {
+  customer: string;
+  count: number; // how many seats they want
+}
+
 export interface EventDetail extends EventSummary {
   seats: Seat[];
   activity: Activity[];
+  waitlist: Waiter[]; // first in line first
   server_time: string;
 }
 

@@ -3,7 +3,7 @@ import { ApiError, api, errorMessage } from '../api';
 import { Badge, EventBadge, type Tone } from '../components/Badge';
 import { SalesBar } from '../components/SalesBar';
 import { SeatLegend, SeatMap } from '../components/SeatMap';
-import { money, moment, seatList, when } from '../format';
+import { money, moment, plural, seatList, when } from '../format';
 import { links } from '../route';
 import type { Activity, EventDetail } from '../types';
 import { usePolling } from '../usePolling';
@@ -49,6 +49,21 @@ const METHODS: { method: string; scope: string; how: string }[] = [
     method: 'cancel',
     scope: 'One at a time per event',
     how: "Waits its turn in the event's mailbox, then refunds every sale.",
+  },
+  {
+    method: 'join_waitlist',
+    scope: 'One at a time per event',
+    how: "Waits its turn in the event's mailbox, so two customers never get the same place.",
+  },
+  {
+    method: 'leave_waitlist',
+    scope: 'One at a time per event',
+    how: "Waits its turn in the event's mailbox.",
+  },
+  {
+    method: 'offer_seats',
+    scope: 'One at a time per event',
+    how: 'Holds seats that come back for the customers first in line.',
   },
   { method: 'refund', scope: 'Fanned out by cancel', how: 'One for each payment.' },
   {
@@ -175,6 +190,12 @@ function Controls({ event, onChanged }: Props) {
           >
             {busy === 'close' ? 'Closing…' : 'Close sale'}
           </button>
+          <button
+            disabled={status !== 'on_sale' || event.counts.available === 0 || busy !== null}
+            onClick={() => run('fill', () => api.sendCrowd(event.id))}
+          >
+            Send in a crowd
+          </button>
           {!confirming && (
             <button
               className="danger"
@@ -220,6 +241,41 @@ function Controls({ event, onChanged }: Props) {
           Open, close and cancel run one at a time per event: each waits its turn in the event's
           mailbox queue, so they never overlap. Holds and checkouts don't wait in that queue.
         </p>
+        <p className="caption">
+          A crowd of buyers takes every seat that's left. Not all of them pay, so some seats
+          come back within a minute.
+        </p>
+      </section>
+
+      <section>
+        <h3>The event's state</h3>
+        <div className="state">
+          <div>
+            <h4>Inside the object</h4>
+            <p className="caption">
+              The waitlist, in <code>self.state</code>. To see it, the app asks the object.
+            </p>
+            {event.waitlist.length === 0 ? (
+              <p className="empty">Nobody is waiting.</p>
+            ) : (
+              <ol className="waitlist">
+                {event.waitlist.map((w) => (
+                  <li key={w.customer}>
+                    <strong>{w.customer}</strong> wants {plural(w.count, 'seat')}
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+          <div>
+            <h4>Outside the object</h4>
+            <p className="caption">
+              The seats, in the box office's own tables. Any SQL can read them.
+            </p>
+            <SeatMap seats={event.seats} seatsPerRow={event.seats_per_row} overview />
+            <SeatLegend looks={['available', 'held', 'sold']} />
+          </div>
+        </div>
       </section>
 
       <section>
@@ -277,12 +333,6 @@ function Controls({ event, onChanged }: Props) {
           ENQUEUED waits its turn in a queue, PENDING is running, DELAYED waits for its start
           time.
         </p>
-      </section>
-
-      <section>
-        <h3>Seats</h3>
-        <SeatMap seats={event.seats} seatsPerRow={event.seats_per_row} overview />
-        <SeatLegend looks={['available', 'held', 'sold']} />
       </section>
 
       <section>

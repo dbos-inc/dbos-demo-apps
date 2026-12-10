@@ -1106,6 +1106,36 @@ button.seat.selected,
   gap: 10px;
 }
 
+.state {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) minmax(0, 2fr);
+  border: 1px solid var(--ink-border);
+  border-radius: 4px;
+}
+
+.state > div {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.state > div + div {
+  border-left: 1px solid var(--ink-border);
+}
+
+.state h4 {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.waitlist {
+  padding-left: 20px;
+  display: grid;
+  gap: 4px;
+}
+
 .in-flight tr.live td:first-child code {
   color: var(--cyan);
   font-weight: 600;
@@ -1230,6 +1260,15 @@ button.seat.selected,
 }
 
 @media (max-width: 720px) {
+  .state {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .state > div + div {
+    border-left: none;
+    border-top: 1px solid var(--ink-border);
+  }
+
   .topbar {
     flex-wrap: wrap;
     gap: 0 16px;

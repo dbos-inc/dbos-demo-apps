@@ -6,6 +6,8 @@ from typing import Any
 from dbos import DBOS
 from fastapi.testclient import TestClient
 
+import crowd
+from event import Event
 from main import app
 from payments import DECLINED_CARD
 from tests.conftest import eventually
@@ -129,3 +131,38 @@ def test_bad_requests(dbos: None) -> None:
         client.post("/api/holds/nope/checkout", json={"card": "4242"}).status_code
         == 404
     )
+
+
+def test_waitlist(dbos: None) -> None:
+    event = create_event(row_count=1, seats_per_row=2)
+    path = f"/api/events/{event['id']}"
+    waiter = {"customer": "bob", "count": 2}
+    assert client.post(f"{path}/crowd").status_code == 409
+    refused = client.post(f"{path}/waitlist", json=waiter)
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["reason"] == "not_on_sale"
+
+    client.post(f"{path}/open")
+    hold = client.post(f"{path}/holds", json={"customer": "ada", "count": 2}).json()
+    assert client.post(f"{path}/waitlist", json=waiter).json() == {"waitlist": [waiter]}
+    client.post(f"{path}/waitlist", json={"customer": "cy", "count": 1})
+    assert [w["customer"] for w in show(event["id"])["waitlist"]] == ["bob", "cy"]
+    left = client.delete(f"{path}/waitlist", params={"customer": "cy"})
+    assert left.json() == {"waitlist": [waiter]}
+
+    refused = client.post(f"{path}/holds", json={"customer": "dee", "count": 1})
+    assert refused.json()["detail"]["reason"] == "waitlist"
+    client.delete(f"/api/holds/{hold['id']}")
+    offered = eventually(
+        lambda: client.get(f"{path}/holds", params={"customer": "bob"}).json()["holds"]
+    )
+    assert offered[0]["seats"] == ["A-1", "A-2"]
+    eventually(lambda: show(event["id"])["waitlist"] == [])
+
+
+def test_crowd(dbos: None) -> None:
+    opens_at = datetime.now(timezone.utc).isoformat()
+    event = create_event(row_count=2, seats_per_row=10, opens_at=opens_at)
+    for buyer in crowd.send(Event.ref(event["id"]), event["per_customer_limit"]):
+        buyer.join()
+    assert show(event["id"])["counts"]["available"] == 0

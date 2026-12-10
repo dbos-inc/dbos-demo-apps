@@ -47,9 +47,15 @@ interface Activity {
   count: number;
 }
 
+interface Waiter {
+  customer: string;    // 1..40 chars
+  count: number;       // how many seats they want (1..10)
+}
+
 interface EventDetail extends EventSummary {
   seats: Seat[];          // ordered by row, then number
   activity: Activity[];   // the event's in-flight workflows, grouped
+  waitlist: Waiter[];     // first in line first
   server_time: string;    // for countdowns that don't trust the browser clock
 }
 
@@ -86,7 +92,7 @@ interface Payment {
 ```
 
 Errors use FastAPI's shape: `{"detail": ...}`. A refused hold is `409` with
-`{"detail": {"reason": "seats_unavailable" | "limit_exceeded" | "not_on_sale", "message": string}}`;
+`{"detail": {"reason": "seats_unavailable" | "limit_exceeded" | "not_on_sale" | "waitlist", "message": string}}`;
 other errors carry a string `detail`. Unknown IDs are `404`.
 
 ## Events
@@ -99,6 +105,7 @@ other errors carry a string `detail`. Unknown IDs are `404`.
 | `POST /api/events/{id}/open` | | `EventSummary`; opens a `draft` sale, else no change |
 | `POST /api/events/{id}/close` | | `EventSummary`; closes an `on_sale` sale, else no change |
 | `POST /api/events/{id}/cancel` | | `202 {"status": "cancelling"}`; refunds run in the background. Cancelling again retries any that failed |
+| `POST /api/events/{id}/crowd` | | `202 {"status": "coming"}`; simulated buyers take every seat that's left. `409` if the event isn't on sale |
 | `GET /api/events/{id}/sales` | | `{"payments": Payment[]}`, newest first, at most 50 |
 
 ```ts
@@ -115,6 +122,19 @@ interface NewEvent {
   closes_at: string | null;   // null: close by hand; else must be after opens_at
 }
 ```
+
+## The waitlist
+
+| Method and path | Body | Response |
+|---|---|---|
+| `POST /api/events/{id}/waitlist` | `Waiter` | `{"waitlist": Waiter[]}`, or `409` as above |
+| `DELETE /api/events/{id}/waitlist?customer=NAME` | | `{"waitlist": Waiter[]}` |
+
+Seats that come back are held for the customers in line, the first in line first, and appear among
+their holds. A customer gets as many of the seats they want as there are, up to their limit, and then
+leaves the line. If there are free seats, a customer who joins gets them right away, and isn't in the
+response. Joining again changes how many seats a customer wants, but not their place. While anyone is
+in line, holds are refused with the reason `waitlist`. The line is cleared when the sale closes.
 
 ## Holds and checkout
 

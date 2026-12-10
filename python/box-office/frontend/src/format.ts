@@ -1,6 +1,7 @@
 import type { EventStatus } from './types';
 
-export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+export const plural = (n: number, one: string, many = `${one}s`) =>
+  `${n} ${n === 1 ? one : many}`;
 
 export const money = (cents: number) =>
   (cents / 100).toLocaleString([], { style: 'currency', currency: 'USD' });

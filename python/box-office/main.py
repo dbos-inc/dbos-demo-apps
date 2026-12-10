@@ -16,6 +16,7 @@ from pydantic import (
     model_validator,
 )
 
+import crowd
 import queries
 from db import DATABASE_URL
 from event import Event, for_hold, in_mailbox, new_event_id, register_queues
@@ -81,6 +82,11 @@ class NewHold(BaseModel):
         if self.seats is not None:
             self.seats = sorted(set(self.seats))
         return self
+
+
+class NewWaiter(BaseModel):
+    customer: Annotated[str, text(40)]
+    count: int = Field(ge=1, le=10)
 
 
 class Card(BaseModel):
@@ -153,6 +159,8 @@ def show_event(event_id: str) -> dict[str, Any]:
     if event is None:
         raise HTTPException(404, "No such event")
     event["activity"] = activity(event_id)
+    # The rest came from the box office's tables; this is kept inside the object
+    event["waitlist"] = Event.ref(event_id).waitlist()
     return event
 
 
@@ -179,6 +187,35 @@ def cancel_event(event_id: str) -> dict[str, str]:
 def sales(event_id: str) -> dict[str, Any]:
     find_event(event_id)
     return {"payments": queries.event_sales(event_id)}
+
+
+@app.post("/api/events/{event_id}/crowd", status_code=202)
+def send_crowd(event_id: str) -> dict[str, str]:
+    event = find_event(event_id)
+    summary = queries.get_event(event_id, with_seats=False)
+    if summary is None or summary["status"] != "on_sale":
+        raise HTTPException(409, "Tickets for this event aren't on sale.")
+    crowd.send(event, summary["per_customer_limit"])
+    return {"status": "coming"}
+
+
+# ---- The waitlist ----
+
+
+@app.post("/api/events/{event_id}/waitlist")
+def join_waitlist(event_id: str, body: NewWaiter) -> dict[str, Any]:
+    event = find_event(event_id)
+    result = result_of(in_mailbox(event.join_waitlist, body.customer, body.count))
+    if "refused" in result:
+        raise HTTPException(409, result["refused"])
+    return result
+
+
+@app.delete("/api/events/{event_id}/waitlist")
+def leave_waitlist(event_id: str, customer: str) -> dict[str, Any]:
+    event = find_event(event_id)
+    result_of(in_mailbox(event.leave_waitlist, customer))
+    return {"waitlist": event.waitlist()}
 
 
 # ---- Holds and checkout ----

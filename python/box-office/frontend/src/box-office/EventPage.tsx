@@ -57,7 +57,8 @@ export function EventPage({ id, customer }: { id: string; customer: string }) {
   }
   if (!event) return error === null ? <p className="loading">Loading…</p> : <Offline error={error} />;
 
-  const onSale = event.status === 'on_sale';
+  // While anyone is in line, any seats that come free go to them
+  const choosable = event.status === 'on_sale' && event.waitlist.length === 0;
   const sale = saleStatus(event);
 
   return (
@@ -82,7 +83,7 @@ export function EventPage({ id, customer }: { id: string; customer: string }) {
             seatsPerRow={event.seats_per_row}
             customer={customer}
             selected={picked}
-            onToggle={onSale && customer !== '' ? toggle : undefined}
+            onToggle={choosable && customer !== '' ? toggle : undefined}
           />
           <SeatLegend
             looks={['available', 'selected', 'held-mine', 'sold-mine', 'taken']}
@@ -98,7 +99,7 @@ export function EventPage({ id, customer }: { id: string; customer: string }) {
         key={customer}
         event={event}
         customer={customer}
-        picked={picked}
+        picked={choosable ? picked : []}
         room={room}
         offset={offset}
         onClear={clear}
