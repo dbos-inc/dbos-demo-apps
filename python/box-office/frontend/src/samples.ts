@@ -1,48 +1,55 @@
-// Made-up event and venue names, so a demo event takes one click to create
+// Made-up event and venue names, so a demo event takes one click to create. The jokes are for
+// people who have spent too long with Postgres.
 
 const pick = <T>(items: readonly T[]): T => items[Math.floor(Math.random() * items.length)];
 
-const ADJECTIVES = [
-  'Velvet', 'Midnight', 'Electric', 'Paper', 'Copper', 'Silver', 'Northern', 'Hollow',
-  'Golden', 'Neon', 'Quiet', 'Wild', 'Crimson', 'Lucky', 'Static', 'Summer',
-] as const;
-
-const NOUNS = [
-  'Owls', 'Lanterns', 'Foxes', 'Comets', 'Tides', 'Sparrows', 'Engines', 'Echoes',
-  'Harbors', 'Wolves', 'Satellites', 'Orchards', 'Ravens', 'Rivers', 'Kites', 'Mirrors',
+const ACTS = [
+  'The Stonebreakers', 'Post Ingres', 'The Grateful Dead Tuples', 'Rage Against the Vacuum',
+  'Queries of the Stone Age', 'Fleetwood MVCC', 'Blink-5432', 'Join Division',
+  'Foreign Key Fighters', 'Foreign Data Rappers', 'Red Hot Standbys', 'Earth, Wind & WAL',
+  'Crosstab, Stills & Hash', 'Idle in Transaction', 'The Phantom Reads', 'The Rolling Backs',
+  'The B-Trees', 'The Cartesian Products', 'Little Bobby Tables', 'Jason B and the Operators',
+  'Slonik and the Elephants', 'Skip Locked',
 ] as const;
 
 const FORMATS = [
   (act: string) => `${act} Live`,
-  (act: string) => `${act} in Concert`,
-  (act: string) => `${act}: The Farewell Tour`,
+  (act: string) => `${act} Unlogged`,
   (act: string) => `An Evening with ${act}`,
-  (act: string) => `${act} Unplugged`,
-  (act: string) => `${act} and Friends`,
+  (act: string) => `${act} RETURNING *`,
+  (act: string) => `${act}: The DROP CASCADE Tour`,
+  (act: string) => `${act}: The Point-in-Time Recovery Tour`,
 ] as const;
 
 const SHOWS = [
-  'Late Night Comedy Hour', 'Winter Jazz Festival', 'Symphony Under the Stars',
-  'The Improv Showdown', 'Spoken Word Slam', 'Swing Dance Night', 'Film Score Gala',
-  'Battle of the Bands', 'Silent Disco', 'Puppet Opera Matinee',
+  'Gone with the WAL', 'To B-Tree or Not to B-Tree', 'Much Ado About NULL',
+  'Night of the Living Dead Tuples', 'Fear and Locking in Las Vegas', 'Some Like It HOT',
+  'The Postmaster Always Rings Twice', 'Waiting for Autovacuum', 'EXPLAIN ANALYZE This',
+  'Dial M for MVCC', 'Lock, Stock and Two-Phase Commit', 'VACUUM FULL: The Musical',
+  'Wraparound: Two Billion Transactions Later', 'How Do You Pronounce PostgreSQL? A Debate',
 ] as const;
 
 const PLACES = [
-  'Harbor Street', 'Lakeside', 'Old Mill', 'Riverside', 'Union Square', 'Elm Park',
-  'Granite', 'Foundry', 'Westgate', 'Bluebell', 'Lighthouse', 'Station Road',
+  'Tom Lane', 'Berkeley', 'Port 5432', 'Shared Buffers', 'Public Schema', 'Checkpoint',
+  'Slonik', 'Tablespace',
 ] as const;
 
 const BUILDINGS = [
-  'Theater', 'Hall', 'Ballroom', 'Playhouse', 'Music Hall', 'Opera House', 'Arena',
-  'Social Club', 'Auditorium', 'Pavilion',
+  'Theater', 'Hall', 'Ballroom', 'Playhouse', 'Music Hall', 'Opera House', 'Arena', 'Pavilion',
+] as const;
+
+const VENUES = [
+  'The Connection Pool', 'The PgBouncer (Two-Connection Minimum)', 'Red Rows Amphitheater',
+  'Madison Tablespace Garden', 'Royal Albert Heap', 'Fillfactor West', 'CBGIN',
+  'The Hot Standby Lounge', 'The TOAST Table',
 ] as const;
 
 export function sampleEventName(): string {
-  if (Math.random() < 0.25) return pick(SHOWS);
-  return pick(FORMATS)(`The ${pick(ADJECTIVES)} ${pick(NOUNS)}`);
+  if (Math.random() < 0.35) return pick(SHOWS);
+  return pick(FORMATS)(pick(ACTS));
 }
 
 export function sampleVenue(): string {
-  if (Math.random() < 0.2) return `The ${pick(ADJECTIVES)} Room`;
+  if (Math.random() < 0.5) return pick(VENUES);
   return `${pick(PLACES)} ${pick(BUILDINGS)}`;
 }
