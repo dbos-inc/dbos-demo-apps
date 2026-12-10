@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Brand } from '../components/Brand';
 import { links, type Route } from '../route';
 import { EventList } from './EventList';
 import { EventPage } from './EventPage';
@@ -37,7 +38,7 @@ export function BoxOffice({ route }: { route: Route & { area: 'box-office' } }) 
   return (
     <div className="shell">
       <header className="topbar">
-        <h1>Box Office</h1>
+        <Brand>Box Office</Brand>
         <nav aria-label="Main">
           {navLink(links.events, 'Events', route.page !== 'tickets')}
           {navLink(links.tickets, 'My tickets', route.page === 'tickets')}

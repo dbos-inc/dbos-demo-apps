@@ -3,7 +3,9 @@ import { links } from '../route';
 export function Home({ hasEvents }: { hasEvents: boolean }) {
   return (
     <div className="home">
-      <h2>Sell seats with a durable object</h2>
+      <h1>
+        Sell seats with a <span className="grad">durable object</span>
+      </h1>
       <p>
         Each event's seats are sold by an <strong>Event</strong> durable object. Its methods run
         with three different concurrency scopes:

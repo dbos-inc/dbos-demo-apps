@@ -1,4 +1,5 @@
 import { api } from '../api';
+import { Brand } from '../components/Brand';
 import { EventBadge } from '../components/Badge';
 import { Offline } from '../components/Offline';
 import { SalesBar } from '../components/SalesBar';
@@ -17,9 +18,9 @@ export function Backstage({ route }: { route: Route & { area: 'backstage' } }) {
   return (
     <div className="shell backstage">
       <header className="topbar">
-        <h1>
+        <Brand>
           <a href={links.backstage}>Backstage</a>
-        </h1>
+        </Brand>
         <a className="switch-area" href={selected ? links.event(selected) : links.events}>
           Go to the box office
         </a>

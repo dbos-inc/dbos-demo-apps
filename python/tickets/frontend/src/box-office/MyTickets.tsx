@@ -20,7 +20,7 @@ export function MyTickets({ customer }: { customer: string }) {
   return (
     <div className="tickets-view">
       <Offline error={error} />
-      <h2>My tickets</h2>
+      <h1>My tickets</h1>
       {!customer && <p className="empty">Enter your name at the top to see your tickets.</p>}
       {customer && tickets?.length === 0 && (
         <p className="empty">

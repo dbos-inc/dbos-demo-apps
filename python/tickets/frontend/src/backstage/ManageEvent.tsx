@@ -59,9 +59,9 @@ const METHODS: { method: string; scope: string; how: string }[] = [
 ];
 
 const ACTIVITY_TONES: Record<Activity['status'], Tone> = {
-  ENQUEUED: 'neutral',
-  PENDING: 'amber',
-  DELAYED: 'neutral',
+  ENQUEUED: 'lily',
+  PENDING: 'cyan',
+  DELAYED: 'yellow',
 };
 
 function schedule(event: EventDetail) {
@@ -96,7 +96,7 @@ export function ManageEvent({ id, onChanged }: { id: string; onChanged: () => vo
       <header className="event-head">
         <div>
           <div className="title-line">
-            <h2>{event.name}</h2>
+            <h1>{event.name}</h1>
             <EventBadge status={event.status} />
           </div>
           <p>
@@ -177,6 +177,7 @@ function Controls({ event, onChanged }: Props) {
           </button>
           {!confirming && (
             <button
+              className="danger"
               disabled={status === 'cancelled' || cancelling || busy !== null}
               onClick={() => setConfirming(true)}
             >
@@ -197,7 +198,7 @@ function Controls({ event, onChanged }: Props) {
             <p>Cancel this event? Every hold ends and every sale is refunded.</p>
             <div className="actions">
               <button
-                className="primary"
+                className="danger"
                 onClick={() => {
                   setConfirming(false);
                   setCancelSent(true);

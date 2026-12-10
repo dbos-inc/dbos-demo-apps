@@ -24,7 +24,9 @@ export function EventList() {
   return (
     <div className="event-list">
       <Offline error={error} />
-      <h2>Events</h2>
+      <h1>
+        Find your next <span className="grad">night out</span>
+      </h1>
       {!events && error === null && <p className="empty">Loading…</p>}
       {events?.length === 0 && (
         <p className="empty">

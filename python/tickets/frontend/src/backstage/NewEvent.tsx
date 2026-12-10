@@ -146,7 +146,7 @@ export function NewEvent({ onCreated }: { onCreated: (id: string) => void }) {
 
   return (
     <form className="new-event" onSubmit={create} noValidate>
-      <h2>New event</h2>
+      <h1>New event</h1>
       <p>
         The event gets its own durable object, which sells its seats from the moment the sale
         opens until it closes.

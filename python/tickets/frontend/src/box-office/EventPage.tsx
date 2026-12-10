@@ -67,7 +67,7 @@ export function EventPage({ id, customer }: { id: string; customer: string }) {
         <header className="event-head">
           <DateBlock iso={event.starts_at} />
           <div>
-            <h2>{event.name}</h2>
+            <h1>{event.name}</h1>
             <p>
               {event.venue}, {timeOfDay(event.starts_at)}
             </p>

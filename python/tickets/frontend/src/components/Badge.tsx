@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { STATUS_LABELS } from '../format';
 import type { EventStatus } from '../types';
 
-export type Tone = 'neutral' | 'green' | 'amber' | 'red';
+export type Tone = 'neutral' | 'green' | 'red' | 'cyan' | 'lily' | 'yellow';
 
 export function Badge({ tone, children }: { tone: Tone; children: ReactNode }) {
   return <span className={`badge ${tone}`}>{children}</span>;
