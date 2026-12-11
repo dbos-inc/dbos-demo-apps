@@ -6,6 +6,7 @@ import { SalesBar } from '../components/SalesBar';
 import { day } from '../format';
 import { links, type Route } from '../route';
 import { usePolling } from '../usePolling';
+import { CrashButton } from './CrashButton';
 import { Home } from './Home';
 import { ManageEvent } from './ManageEvent';
 import { NewEvent } from './NewEvent';
@@ -21,6 +22,7 @@ export function Backstage({ route }: { route: Route & { area: 'backstage' } }) {
         <Brand>
           <a href={links.backstage}>Backstage</a>
         </Brand>
+        <CrashButton onRecovered={refresh} />
         <a className="switch-area" href={selected ? links.event(selected) : links.events}>
           Go to the box office
         </a>

@@ -7,7 +7,7 @@ import { money, plural, timeOfDay } from '../format';
 import { links } from '../route';
 import { usePolling } from '../usePolling';
 import { Order } from './Order';
-import { saleStatus } from './sale';
+import { saleStatus, shutOut } from './sale';
 
 /** One event: its seats, and beside them the buyer's order */
 export function EventPage({ id, customer }: { id: string; customer: string }) {
@@ -58,7 +58,8 @@ export function EventPage({ id, customer }: { id: string; customer: string }) {
   if (!event) return error === null ? <p className="loading">Loading…</p> : <Offline error={error} />;
 
   // While anyone is in line, any seats that come free go to them
-  const choosable = event.status === 'on_sale' && event.waitlist.length === 0;
+  const choosable =
+    event.status === 'on_sale' && event.waitlist.length === 0 && !shutOut(event, customer);
   const sale = saleStatus(event);
 
   return (

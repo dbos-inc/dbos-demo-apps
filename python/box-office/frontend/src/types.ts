@@ -47,10 +47,29 @@ export interface Waiter {
   count: number; // how many seats they want
 }
 
+/** A draw for the chance to buy before everyone else */
+export interface Draw {
+  status: 'open' | 'presale' | 'over'; // taking entries; only winners can buy; everyone can
+  places: number; // how many will win
+  seconds: number; // how long only the winners can buy for
+  entrants: string[];
+  winners: string[]; // empty until they're picked
+  ends_at: string | null; // when everyone can buy, once the winners are picked
+}
+
+/** Something the organizer has been told about the sale */
+export interface Alert {
+  percent: number; // of the seats sold
+  message: string;
+  sent_at: string;
+}
+
 export interface EventDetail extends EventSummary {
   seats: Seat[];
   activity: Activity[];
   waitlist: Waiter[]; // first in line first
+  draw: Draw | null;
+  alerts: Alert[]; // earliest first
   server_time: string;
 }
 
@@ -96,6 +115,7 @@ export interface NewEvent {
   per_customer_limit: number;
   opens_at: string | null;
   closes_at: string | null;
+  presale: { places: number; seconds: number } | null;
 }
 
 export interface NewHold {

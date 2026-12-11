@@ -10,7 +10,16 @@ from event import in_mailbox
 from payments import tokenize_card
 from tests.conftest import configure_dbos, eventually, launch_dbos, sql
 from tests.crash import CRASHED
-from tests.test_event import CARD, hold_status, line, new_event, open_seats, seats
+from tests.test_event import (
+    CARD,
+    draw_event,
+    hold_status,
+    line,
+    new_event,
+    open_seats,
+    seats,
+    status,
+)
 
 
 def crash(*args: str) -> None:
@@ -71,3 +80,34 @@ def test_crash_during_offer(dbos: None) -> None:
     eventually(lambda: line(event) == [("dee", 2)])
     assert open_seats(event, "cy") == ["A-1", "A-2"]
     assert open_seats(event, "dee") == []
+
+
+def test_crash_during_draw(dbos: None) -> None:
+    event = draw_event(places=5)
+    for n in range(20):
+        event.enter_draw(f"fan-{n}")
+
+    DBOS.destroy()
+    crash("draw", event.object_id)
+
+    # The winners have been picked, but the sale isn't open
+    assert status(event) == "draft"
+    query = (
+        "SELECT workflow_uuid, output FROM dbos.operation_outputs "
+        "WHERE function_name LIKE '%pick_winners'"
+    )
+    [picked] = sql(query)
+
+    # Starting the app again opens the sale, with the same winners
+    configure_dbos()
+    launch_dbos()
+    eventually(lambda: status(event) == "on_sale")
+    assert sql(query) == [picked]
+    steps = DBOS.list_workflow_steps(picked.workflow_uuid)
+    [winners] = [
+        step["output"]
+        for step in steps
+        if step["function_name"].endswith("pick_winners")
+    ]
+    assert len(winners) == 5
+    assert (event.draw() or {})["winners"] == winners

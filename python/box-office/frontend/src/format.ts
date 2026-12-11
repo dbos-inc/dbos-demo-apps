@@ -34,6 +34,16 @@ export const moment = (iso: string) =>
     second: '2-digit',
   });
 
+/** "1 minute" or "90 seconds" */
+export const duration = (seconds: number) =>
+  seconds % 60 === 0 ? plural(seconds / 60, 'minute') : plural(seconds, 'second');
+
+/** Time left, as "1:05" */
+export function clock(ms: number) {
+  const seconds = Math.ceil(ms / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
 export const STATUS_LABELS: Record<EventStatus, string> = {
   draft: 'Draft',
   on_sale: 'On sale',

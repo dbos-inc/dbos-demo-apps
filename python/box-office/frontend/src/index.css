@@ -507,7 +507,8 @@ button.link {
   color: var(--lily);
 }
 
-.backstage .switch-area {
+/* The crash button and the link after it are both at the right */
+.backstage .topbar button {
   margin-left: auto;
 }
 
@@ -1078,6 +1079,10 @@ button.seat.selected,
   overflow-wrap: anywhere;
 }
 
+.clock {
+  font-variant-numeric: tabular-nums;
+}
+
 .outcome button {
   flex: none;
   min-height: 24px;
@@ -1128,6 +1133,20 @@ button.seat.selected,
 .state h4 {
   font-size: 15px;
   font-weight: 600;
+}
+
+.state h5 {
+  margin: 6px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.names {
+  max-height: 120px;
+  overflow-y: auto;
+  font-size: 14px;
+  overflow-wrap: anywhere;
 }
 
 .waitlist {

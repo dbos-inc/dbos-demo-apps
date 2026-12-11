@@ -73,6 +73,9 @@ export const api = {
 
   sendCrowd: (id: string) => request<{ status: string }>('POST', `/events/${enc(id)}/crowd`),
 
+  enterDraw: (eventId: string, customer: string) =>
+    request<{ entered: boolean }>('POST', `/events/${enc(eventId)}/draw`, { customer }),
+
   joinWaitlist: (eventId: string, waiter: Waiter) =>
     request<{ waitlist: Waiter[] }>('POST', `/events/${enc(eventId)}/waitlist`, waiter),
   leaveWaitlist: (eventId: string, customer: string) =>
@@ -92,6 +95,8 @@ export const api = {
   release: (id: string) => request<Hold>('DELETE', `/holds/${enc(id)}`),
   checkout: (id: string, card: string) =>
     request<CheckoutResult>('POST', `/holds/${enc(id)}/checkout`, { card }),
+
+  crash: () => request<null>('POST', '/crash'),
 
   tickets: (customer: string) =>
     request<{ tickets: Ticket[] }>('GET', `/customers/${enc(customer)}/tickets`).then(

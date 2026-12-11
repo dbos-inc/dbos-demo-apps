@@ -431,3 +431,139 @@ def test_waitlist_joined_by_a_crowd(dbos: None) -> None:
     eventually(lambda: line(event) == [])
     for n in range(5):
         assert len(open_seats(event, f"waiter-{n}")) == 2
+
+
+def draw_event(places: int, seconds: int = 60, **spec: Any) -> Event:
+    """An event with a presale draw, whose sale hasn't opened."""
+    opens_at = datetime.now(timezone.utc) + timedelta(hours=1)
+    presale = {"places": places, "seconds": seconds}
+    return new_event(**{"opens_at": opens_at, "presale": presale, **spec})
+
+
+def open_sale(event: Event) -> None:
+    in_mailbox(event.open_sale).get_result()
+
+
+def test_presale_draw(dbos: None) -> None:
+    event = draw_event(places=2, seconds=6)
+    customers = [f"fan-{n}" for n in range(8)]
+    # Entries are all made at once, and none is lost
+    with ThreadPoolExecutor(8) as pool:
+        results = list(pool.map(event.enter_draw, customers))
+    assert results == [{"entered": True}] * 8
+    assert event.enter_draw("fan-0") == {
+        "entered": True
+    }  # again, which changes nothing
+    assert event.entrants() == customers
+    assert event.hold("fan-0", None, 1)["refused"]["reason"] == "not_on_sale"
+
+    open_sale(event)
+    assert status(event) == "on_sale"
+    draw = event.draw()
+    assert draw is not None and draw["status"] == "presale"
+    winners = draw["winners"]
+    assert len(set(winners)) == 2 and set(winners) < set(customers)
+    loser = next(c for c in customers if c not in winners)
+
+    # Only the winners can buy, and the waitlist is no way around that
+    assert "hold" in event.hold(winners[0], None, 1)
+    for customer in (loser, "stranger"):
+        assert event.hold(customer, None, 1)["refused"]["reason"] == "presale"
+        assert join(event, customer, 1)["refused"]["reason"] == "presale"
+    assert event.enter_draw("late")["refused"]["reason"] == "draw_closed"
+
+    # Opening the sale again, as its timer will, doesn't hold another draw
+    open_sale(event)
+    assert (event.draw() or {})["winners"] == winners
+
+    eventually(lambda: (event.draw() or {})["status"] == "over")
+    assert sql("SELECT clock_timestamp() >= :t", t=draw["ends_at"]) == [(True,)]
+    assert "hold" in event.hold(loser, None, 1)
+
+
+def test_presale_draw_that_everyone_wins(dbos: None) -> None:
+    event = draw_event(places=5)
+    event.enter_draw("ada")
+    open_sale(event)
+    assert (event.draw() or {})["winners"] == ["ada"]
+
+
+def test_presale_draw_with_no_entrants(dbos: None) -> None:
+    event = draw_event(places=5)
+    open_sale(event)
+    # There's nobody to keep the seats for
+    assert (event.draw() or {})["status"] == "over"
+    assert "hold" in event.hold("ada", None, 1)
+
+
+def test_presale_draw_when_it_is_already_time(dbos: None) -> None:
+    # The sale's opening time came while the event was waiting to be created
+    event = draw_event(places=5, opens_at=datetime.now(timezone.utc))
+    eventually(lambda: status(event) == "on_sale")
+    assert (event.draw() or {})["status"] == "over"
+
+
+def test_presale_ends_with_the_sale(dbos: None) -> None:
+    closed, cancelled = draw_event(places=1), draw_event(places=1)
+    for event in (closed, cancelled):
+        event.enter_draw("ada")
+    open_sale(closed)
+    in_mailbox(closed.close_sale).get_result()
+    assert (closed.draw() or {})["status"] == "over"
+    in_mailbox(cancelled.cancel).get_result()
+    assert cancelled.draw() is None
+    assert cancelled.enter_draw("bob")["refused"]["reason"] == "draw_closed"
+
+
+def test_no_presale_draw(dbos: None) -> None:
+    event = new_event()
+    assert event.enter_draw("ada")["refused"]["reason"] == "draw_closed"
+
+
+def told(event: Event) -> list[str]:
+    return [alert["message"] for alert in event.alerts()]
+
+
+def test_sales_alerts(dbos: None) -> None:
+    event = new_event(row_count=1, seats_per_row=10, per_customer_limit=5)
+
+    def buy(customer: str, count: int) -> None:
+        hold = event.hold(customer, None, count)["hold"]
+        assert checkout(event, hold["id"]) == "purchased"
+
+    buy("ada", 4)
+    in_mailbox(event.send_alerts).get_result()
+    assert told(event) == []
+    # A hold isn't a sale
+    waiting = event.hold("bob", None, 1)["hold"]
+    in_mailbox(event.send_alerts).get_result()
+    assert told(event) == []
+    assert checkout(event, waiting["id"]) == "purchased"
+    eventually(lambda: told(event) == ["50% sold"])
+    buy("cy", 1)
+    in_mailbox(event.send_alerts).get_result()
+    assert told(event) == ["50% sold"]
+    # One sale can reach two milestones
+    buy("dee", 4)
+    eventually(lambda: told(event) == ["50% sold", "90% sold", "Sold out"])
+
+
+def test_sales_alerts_are_sent_once(dbos: None) -> None:
+    event = new_event(row_count=1, seats_per_row=4)
+    holds = [event.hold(f"buyer-{n}", None, 1)["hold"] for n in range(4)]
+    checkouts = [start_checkout(event, hold["id"]) for hold in holds]
+    assert [c.get_result() for c in checkouts] == ["purchased"] * 4
+    # Each sale may have asked for alerts, so wait until none of them are still waiting
+    eventually(lambda: len(told(event)) == 3)
+    in_mailbox(event.send_alerts).get_result()
+    assert told(event) == ["50% sold", "90% sold", "Sold out"]
+
+
+def test_no_sales_alerts_after_a_cancellation(dbos: None) -> None:
+    event = new_event(row_count=1, seats_per_row=4)
+    hold = event.hold("ada", None, 1)["hold"]
+    assert checkout(event, hold["id"]) == "purchased"
+    in_mailbox(event.cancel).get_result()
+    sql_now = sql("SELECT count(*) FROM box_office.seats WHERE status = 'sold'")
+    assert sql_now == [(1,)]
+    assert event._percent_sold() == 0

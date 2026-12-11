@@ -160,6 +160,83 @@ def test_waitlist(dbos: None) -> None:
     eventually(lambda: show(event["id"])["waitlist"] == [])
 
 
+def test_presale_draw(dbos: None) -> None:
+    presale = {"places": 2, "seconds": 60}
+    opens_at = datetime.now(timezone.utc) + timedelta(hours=1)
+    event = create_event(opens_at=opens_at.isoformat(), presale=presale)
+    path = f"/api/events/{event['id']}"
+    draw = {
+        "status": "open",
+        "places": 2,
+        "seconds": 60,
+        "entrants": [],
+        "winners": [],
+        "ends_at": None,
+    }
+    assert show(event["id"])["draw"] == draw
+    entered = client.post(f"{path}/draw", json={"customer": " ada "})
+    assert entered.json() == {"entered": True}
+    assert show(event["id"])["draw"] == {**draw, "entrants": ["ada"]}
+
+    # Before the sale opens, the crowd enters the draw too
+    assert client.post(f"{path}/crowd").status_code == 202
+    eventually(
+        lambda: len(show(event["id"])["draw"]["entrants"]) > crowd.BUYERS_AT_ONCE
+    )
+
+    client.post(f"{path}/open")
+    draw = show(event["id"])["draw"]
+    assert draw["status"] == "presale"
+    assert len(draw["winners"]) == 2
+    assert draw["ends_at"] is not None
+    refused = client.post(f"{path}/holds", json={"customer": "bob", "count": 1})
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["reason"] == "presale"
+    late = client.post(f"{path}/draw", json={"customer": "bob"})
+    assert late.status_code == 409
+    assert late.json()["detail"]["reason"] == "draw_closed"
+
+    # During the presale, only the winners in the crowd buy
+    assert client.post(f"{path}/crowd").status_code == 202
+    eventually(lambda: show(event["id"])["counts"]["available"] < 10)
+    customers = {s["customer"] for s in show(event["id"])["seats"]} - {None}
+    assert customers <= set(draw["winners"])
+
+
+def test_presale_that_the_crowd_did_not_win(dbos: None) -> None:
+    opens_at = datetime.now(timezone.utc) + timedelta(hours=1)
+    presale = {"places": 2, "seconds": 60}
+    event = create_event(opens_at=opens_at.isoformat(), presale=presale)
+    path = f"/api/events/{event['id']}"
+    client.post(f"{path}/draw", json={"customer": "ada"})
+    client.post(f"{path}/open")
+    assert client.post(f"{path}/crowd").status_code == 409
+
+
+def test_presale_needs_a_later_opening(dbos: None) -> None:
+    event = create_event()
+    spec = {k: v for k, v in event.items() if k not in ("id", "status", "counts")}
+    now = datetime.now(timezone.utc).isoformat()
+    for opens_at in (None, now):
+        body = {**spec, "opens_at": opens_at, "presale": {"places": 1, "seconds": 60}}
+        refused = client.post("/api/events", json=body)
+        assert refused.status_code == 422
+        assert "opens at a later time" in refused.text
+
+
+def test_sales_alerts(dbos: None) -> None:
+    event = create_event(row_count=1, seats_per_row=2)
+    path = f"/api/events/{event['id']}"
+    assert show(event["id"])["alerts"] == []
+    assert show(event["id"])["draw"] is None
+    client.post(f"{path}/open")
+    hold = client.post(f"{path}/holds", json={"customer": "ada", "count": 1}).json()
+    client.post(f"/api/holds/{hold['id']}/checkout", json={"card": "4242"})
+    [alert] = eventually(lambda: show(event["id"])["alerts"])
+    assert (alert["percent"], alert["message"]) == (50, "50% sold")
+    assert datetime.fromisoformat(alert["sent_at"]).tzinfo is not None
+
+
 def test_crowd(dbos: None) -> None:
     opens_at = datetime.now(timezone.utc).isoformat()
     event = create_event(row_count=2, seats_per_row=10, opens_at=opens_at)

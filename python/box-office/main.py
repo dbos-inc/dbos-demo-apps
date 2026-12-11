@@ -2,12 +2,14 @@ import os
 from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Annotated, Any, AsyncIterator, Optional
 
 import anyio
 import uvicorn
 from dbos import DBOS, DBOSConfig, WorkflowHandle
 from fastapi import FastAPI, HTTPException
+from fastapi.staticfiles import StaticFiles
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -48,6 +50,11 @@ def text(max_length: int) -> Any:
 Time = Annotated[datetime, AfterValidator(utc)]
 
 
+class Presale(BaseModel):
+    places: int = Field(ge=1, le=1000)
+    seconds: int = Field(ge=10, le=900)
+
+
 class NewEvent(BaseModel):
     name: Annotated[str, text(80)]
     venue: Annotated[str, text(80)]
@@ -59,6 +66,14 @@ class NewEvent(BaseModel):
     per_customer_limit: int = Field(ge=1, le=10)
     opens_at: Optional[Time] = None
     closes_at: Optional[Time] = None
+    presale: Optional[Presale] = None
+
+    @model_validator(mode="after")
+    def presale_has_time_for_entries(self) -> "NewEvent":
+        now = datetime.now(timezone.utc)
+        if self.presale and (self.opens_at is None or self.opens_at <= now):
+            raise ValueError("A presale draw needs a sale that opens at a later time")
+        return self
 
     @model_validator(mode="after")
     def closes_after_it_opens(self) -> "NewEvent":
@@ -87,6 +102,10 @@ class NewHold(BaseModel):
 class NewWaiter(BaseModel):
     customer: Annotated[str, text(40)]
     count: int = Field(ge=1, le=10)
+
+
+class NewEntrant(BaseModel):
+    customer: Annotated[str, text(40)]
 
 
 class Card(BaseModel):
@@ -159,8 +178,13 @@ def show_event(event_id: str) -> dict[str, Any]:
     if event is None:
         raise HTTPException(404, "No such event")
     event["activity"] = activity(event_id)
-    # The rest came from the box office's tables; this is kept inside the object
-    event["waitlist"] = Event.ref(event_id).waitlist()
+    # The rest came from the box office's tables; these are kept inside the object
+    inside = Event.ref(event_id)
+    event["waitlist"] = inside.waitlist()
+    event["alerts"] = inside.alerts()
+    event["draw"] = inside.draw()
+    if event["draw"] is not None:
+        event["draw"]["entrants"] = inside.entrants()
     return event
 
 
@@ -193,10 +217,25 @@ def sales(event_id: str) -> dict[str, Any]:
 def send_crowd(event_id: str) -> dict[str, str]:
     event = find_event(event_id)
     summary = queries.get_event(event_id, with_seats=False)
-    if summary is None or summary["status"] != "on_sale":
+    draw = event.draw()
+    draw_is_open = draw is not None and draw["status"] == "open"
+    if summary is None or (summary["status"] != "on_sale" and not draw_is_open):
         raise HTTPException(409, "Tickets for this event aren't on sale.")
-    crowd.send(event, summary["per_customer_limit"])
+    if not crowd.send(event, summary["per_customer_limit"]):
+        raise HTTPException(409, "Nobody in the crowd won the presale draw.")
     return {"status": "coming"}
+
+
+# ---- The presale draw ----
+
+
+@app.post("/api/events/{event_id}/draw")
+def enter_draw(event_id: str, body: NewEntrant) -> dict[str, Any]:
+    # Called directly, like a hold
+    result = find_event(event_id).enter_draw(body.customer)
+    if "refused" in result:
+        raise HTTPException(409, result["refused"])
+    return result
 
 
 # ---- The waitlist ----
@@ -272,6 +311,22 @@ def customer_tickets(customer: str) -> dict[str, Any]:
     return {"tickets": queries.customer_tickets(customer)}
 
 
+# ---- For demonstration purposes only ----
+
+
+@app.post("/api/crash")
+def crash() -> None:
+    """Crash the app. When it starts again, DBOS recovers the workflows that were running."""
+    os._exit(1)
+
+
+# ---- The frontend, once it's built ----
+
+FRONTEND = Path(__file__).parent / "frontend" / "dist"
+if FRONTEND.is_dir():
+    app.mount("/", StaticFiles(directory=FRONTEND, html=True))
+
+
 def launch() -> None:
     config: DBOSConfig = {
         "name": "box-office",
@@ -288,4 +343,6 @@ def launch() -> None:
 
 if __name__ == "__main__":
     launch()
+    if not FRONTEND.is_dir():
+        print("The frontend isn't built, so there's only the API. See README.md.")
     uvicorn.run(app, host="127.0.0.1", port=8000, access_log=False)

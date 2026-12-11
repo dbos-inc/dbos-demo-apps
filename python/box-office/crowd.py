@@ -1,4 +1,5 @@
-"""A crowd of simulated buyers, to sell an event out in a few seconds.
+"""A crowd of simulated buyers, to sell an event out in a few seconds. Before the sale opens,
+they enter the presale draw instead.
 
 The crowd isn't part of the box office. Its buyers call the Event object just as the HTTP API
 does, and compete with each other, and with you, for the seats that are left.
@@ -15,6 +16,8 @@ from payments import DECLINED_CARD, tokenize_card
 
 BUYERS_AT_ONCE = 30
 CARD = "4242 4242 4242 4242"
+# What the names of everyone in the crowd start with
+NAME = "crowd-"
 # How long the crowd hangs around once it can't find seats, in case any come back. It takes a
 # declined card about this long to give its seats back.
 PATIENCE_SECONDS = 5.0
@@ -24,27 +27,52 @@ SECOND_THOUGHTS_SECONDS = (20.0, 40.0)
 
 
 def send(event: Event, limit: int) -> list[threading.Thread]:
-    """Send buyers after every seat that's left, without waiting for them to finish."""
-    buyers = [
-        threading.Thread(target=_buy_until_gone, args=(event, limit), daemon=True)
-        for _ in range(BUYERS_AT_ONCE)
-    ]
+    """Send buyers after every seat that's left, without waiting for them to finish. If it's
+    time for the presale draw, they enter that, and during the presale, only its winners buy.
+    """
+    draw = event.draw()
+    if draw is not None and draw["status"] == "open":
+        buyers = [
+            threading.Thread(target=event.enter_draw, args=(_new_name(),), daemon=True)
+            for _ in range(BUYERS_AT_ONCE)
+        ]
+    elif draw is not None and draw["status"] == "presale":
+        buyers = [
+            threading.Thread(target=_buy, args=(event, limit, winner), daemon=True)
+            for winner in draw["winners"]
+            if winner.startswith(NAME)
+        ]
+    else:
+        buyers = [
+            threading.Thread(target=_buy_until_gone, args=(event, limit), daemon=True)
+            for _ in range(BUYERS_AT_ONCE)
+        ]
     for buyer in buyers:
         buyer.start()
     return buyers
+
+
+def _new_name() -> str:
+    return f"{NAME}{uuid4().hex[:6]}"
+
+
+def _buy(event: Event, limit: int, customer: str) -> Optional[str]:
+    """Hold a few seats, and decide what to do with them. Returns the reason if refused."""
+    result = event.hold(customer, None, random.randint(1, min(4, limit)))
+    if _reason(result) == "seats_unavailable":
+        result = event.hold(customer, None, 1)
+    reason = _reason(result)
+    if reason is None:
+        _decide(event, result["hold"]["id"])
+    return reason
 
 
 def _buy_until_gone(event: Event, limit: int) -> None:
     """Be one buyer after another, until there's nothing left to buy."""
     give_up_at = time.monotonic() + PATIENCE_SECONDS
     while time.monotonic() < give_up_at:
-        customer = f"crowd-{uuid4().hex[:6]}"
-        result = event.hold(customer, None, random.randint(1, min(4, limit)))
-        if _reason(result) == "seats_unavailable":
-            result = event.hold(customer, None, 1)
-        reason = _reason(result)
+        reason = _buy(event, limit, _new_name())
         if reason is None:
-            _decide(event, result["hold"]["id"])
             give_up_at = time.monotonic() + PATIENCE_SECONDS
         elif reason == "seats_unavailable":
             time.sleep(0.5)

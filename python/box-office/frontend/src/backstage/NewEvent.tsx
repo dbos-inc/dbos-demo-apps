@@ -41,6 +41,9 @@ interface Form {
   limit: string;
   opening: Opening;
   opensAt: string;
+  presale: boolean;
+  places: string;
+  presaleSeconds: string;
   closes: boolean;
   closesAt: string;
 }
@@ -56,6 +59,9 @@ const initialForm = (): Form => ({
   limit: '4',
   opening: 'now',
   opensAt: inAFewMinutes(2),
+  presale: false,
+  places: '10',
+  presaleSeconds: '60',
   closes: false,
   closesAt: inAFewMinutes(30),
 });
@@ -94,6 +100,17 @@ function validate(form: Form): NewEventBody | string {
     opensAt = fromLocalInput(form.opensAt);
     if (!form.opensAt || isNaN(opensAt.getTime())) return 'Enter when the sale opens.';
   }
+  let presale: NewEventBody['presale'] = null;
+  if (form.opening === 'at' && form.presale) {
+    if (opensAt === null || opensAt <= new Date()) {
+      return 'With a presale draw, the sale must open at a later time.';
+    }
+    const places = whole(form.places, 1, 1000);
+    if (places === null) return 'The draw must have from 1 to 1000 winners.';
+    const seconds = whole(form.presaleSeconds, 10, 900);
+    if (seconds === null) return 'The presale must last from 10 to 900 seconds.';
+    presale = { places, seconds };
+  }
   let closesAt: Date | null = null;
   if (form.closes) {
     closesAt = fromLocalInput(form.closesAt);
@@ -112,6 +129,7 @@ function validate(form: Form): NewEventBody | string {
     per_customer_limit: limit,
     opens_at: opensAt?.toISOString() ?? null,
     closes_at: closesAt?.toISOString() ?? null,
+    presale,
   };
 }
 
@@ -218,7 +236,35 @@ export function NewEvent({ onCreated }: { onCreated: (id: string) => void }) {
           ))}
         </div>
         {form.opening === 'at' && (
-          <input type="datetime-local" aria-label="Sale opens at" {...text('opensAt')} />
+          <>
+            <input type="datetime-local" aria-label="Sale opens at" {...text('opensAt')} />
+            <label className="choice">
+              <input
+                type="checkbox"
+                checked={form.presale}
+                onChange={(e) => set('presale', e.target.checked)}
+              />
+              <span>Hold a presale draw</span>
+            </label>
+          </>
+        )}
+        {form.opening === 'at' && form.presale && (
+          <>
+            <p className="hint">
+              Until the sale opens, customers can enter a draw. Its winners get to buy before
+              everyone else.
+            </p>
+            <div className="fields">
+              <label>
+                Winners
+                <input type="number" min={1} max={1000} {...text('places')} />
+              </label>
+              <label>
+                Presale time (seconds)
+                <input type="number" min={10} max={900} {...text('presaleSeconds')} />
+              </label>
+            </div>
+          </>
         )}
         {form.opening === 'by_hand' && (
           <p className="hint">The event starts as a draft. It stays out of the box office until you open its sale.</p>

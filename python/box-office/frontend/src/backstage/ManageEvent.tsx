@@ -5,7 +5,7 @@ import { SalesBar } from '../components/SalesBar';
 import { SeatLegend, SeatMap } from '../components/SeatMap';
 import { money, moment, plural, seatList, when } from '../format';
 import { links } from '../route';
-import type { Activity, EventDetail } from '../types';
+import type { Activity, Draw, EventDetail } from '../types';
 import { usePolling } from '../usePolling';
 
 // Each Event method and the scope it runs in
@@ -41,6 +41,16 @@ const METHODS: { method: string; scope: string; how: string }[] = [
     how: "Waits its turn in the event's mailbox. DELAYED until a scheduled opening.",
   },
   {
+    method: 'enter_draw',
+    scope: 'Concurrent',
+    how: 'Many at once. Each entry in the presale draw has its own key in self.state.',
+  },
+  {
+    method: 'end_presale',
+    scope: 'One at a time per event',
+    how: "Lets everyone buy, not only the draw's winners. DELAYED until the presale is over.",
+  },
+  {
     method: 'close_sale',
     scope: 'One at a time per event',
     how: "Waits its turn in the event's mailbox. DELAYED until a scheduled closing.",
@@ -64,6 +74,11 @@ const METHODS: { method: string; scope: string; how: string }[] = [
     method: 'offer_seats',
     scope: 'One at a time per event',
     how: 'Holds seats that come back for the customers first in line.',
+  },
+  {
+    method: 'send_alerts',
+    scope: 'One at a time per event',
+    how: "Tells the organizer about a sales milestone. It's in the mailbox so that each is sent once.",
   },
   { method: 'refund', scope: 'Fanned out by cancel', how: 'One for each payment.' },
   {
@@ -159,6 +174,7 @@ function Controls({ event, onChanged }: Props) {
   };
 
   const status = event.status;
+  const drawIsOpen = status === 'draft' && event.draw?.status === 'open';
   const cancelling = cancelSent && status !== 'cancelled';
   // Cancelling again refunds the payments that an earlier cancellation couldn't
   const refunding = event.activity.some((a) => a.method === 'cancel' || a.method === 'refund');
@@ -191,7 +207,10 @@ function Controls({ event, onChanged }: Props) {
             {busy === 'close' ? 'Closing…' : 'Close sale'}
           </button>
           <button
-            disabled={status !== 'on_sale' || event.counts.available === 0 || busy !== null}
+            disabled={
+              !(drawIsOpen || (status === 'on_sale' && event.counts.available > 0)) ||
+              busy !== null
+            }
             onClick={() => run('fill', () => api.sendCrowd(event.id))}
           >
             Send in a crowd
@@ -242,8 +261,11 @@ function Controls({ event, onChanged }: Props) {
           mailbox queue, so they never overlap. Holds and checkouts don't wait in that queue.
         </p>
         <p className="caption">
-          A crowd of buyers takes every seat that's left. Not all of them pay, so some seats
-          come back within a minute.
+          {drawIsOpen
+            ? "A crowd of buyers enters the presale draw. Open the sale to pick the winners, then send in the crowd's winners to buy."
+            : event.draw?.status === 'presale'
+              ? "During the presale, only the buyers in the crowd who won the draw can buy."
+              : "A crowd of buyers takes every seat that's left. Not all of them pay, so some seats come back within a minute."}
         </p>
       </section>
 
@@ -253,8 +275,10 @@ function Controls({ event, onChanged }: Props) {
           <div>
             <h4>Inside the object</h4>
             <p className="caption">
-              The waitlist, in <code>self.state</code>. To see it, the app asks the object.
+              In <code>self.state</code>. To see these, the app asks the object.
             </p>
+            {event.draw && <DrawState draw={event.draw} />}
+            <h5>Waitlist</h5>
             {event.waitlist.length === 0 ? (
               <p className="empty">Nobody is waiting.</p>
             ) : (
@@ -265,6 +289,18 @@ function Controls({ event, onChanged }: Props) {
                   </li>
                 ))}
               </ol>
+            )}
+            <h5>Sales alerts</h5>
+            {event.alerts.length === 0 ? (
+              <p className="empty">None sent yet.</p>
+            ) : (
+              <ul className="waitlist">
+                {event.alerts.map((a) => (
+                  <li key={a.percent}>
+                    <strong>{a.message}</strong> <span className="how">{moment(a.sent_at)}</span>
+                  </li>
+                ))}
+              </ul>
             )}
           </div>
           <div>
@@ -291,7 +327,9 @@ function Controls({ event, onChanged }: Props) {
               </a>{' '}
               in a second window.
             </>
-          )}
+          )}{' '}
+          If you crash the app while some are running, they carry on from where they were once
+          you start it again.
         </p>
         <table className="in-flight">
           <thead>
@@ -374,5 +412,33 @@ function Controls({ event, onChanged }: Props) {
         )}
       </section>
     </div>
+  );
+}
+
+function DrawState({ draw }: { draw: Draw }) {
+  return (
+    <>
+      <h5>Presale draw</h5>
+      {draw.status === 'open' ? (
+        <>
+          <p>
+            {plural(draw.entrants.length, 'customer')} entered. {draw.places} will win.
+          </p>
+          <p className="names">{draw.entrants.join(', ')}</p>
+        </>
+      ) : draw.winners.length === 0 ? (
+        <p className="empty">Nobody entered.</p>
+      ) : (
+        <>
+          <p>
+            {draw.status === 'presale' && draw.ends_at
+              ? `Only the winners can buy until ${moment(draw.ends_at)}.`
+              : 'The presale is over.'}{' '}
+            {plural(draw.winners.length, 'winner')} of {draw.entrants.length}:
+          </p>
+          <p className="names">{draw.winners.join(', ')}</p>
+        </>
+      )}
+    </>
   );
 }

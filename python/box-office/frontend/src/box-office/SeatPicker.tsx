@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, errorMessage } from '../api';
-import { money, plural, seatList } from '../format';
+import { duration, money, plural, seatList } from '../format';
 import type { EventDetail, NewHold } from '../types';
 
 interface Props {
@@ -168,6 +168,3 @@ export function SeatPicker({ event, customer, picked, room, more, onClear, onCha
     </section>
   );
 }
-
-const duration = (seconds: number) =>
-  seconds % 60 === 0 ? plural(seconds / 60, 'minute') : plural(seconds, 'second');

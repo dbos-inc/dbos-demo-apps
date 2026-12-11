@@ -52,10 +52,29 @@ interface Waiter {
   count: number;       // how many seats they want (1..10)
 }
 
+interface Draw {
+  status: "open"       // customers can enter
+    | "presale"        // only the winners can buy
+    | "over";          // everyone can buy
+  places: number;      // how many will win
+  seconds: number;     // how long the presale lasts
+  entrants: string[];
+  winners: string[];   // empty until the sale opens
+  ends_at: string | null;  // when the presale ends, once it has started
+}
+
+interface Alert {
+  percent: 50 | 90 | 100;  // how much of the event had been sold
+  message: string;
+  sent_at: string;
+}
+
 interface EventDetail extends EventSummary {
   seats: Seat[];          // ordered by row, then number
   activity: Activity[];   // the event's in-flight workflows, grouped
   waitlist: Waiter[];     // first in line first
+  draw: Draw | null;      // the presale draw, if there is one; null once the event is cancelled
+  alerts: Alert[];        // sales alerts sent to the organizer, earliest first
   server_time: string;    // for countdowns that don't trust the browser clock
 }
 
@@ -92,7 +111,7 @@ interface Payment {
 ```
 
 Errors use FastAPI's shape: `{"detail": ...}`. A refused hold is `409` with
-`{"detail": {"reason": "seats_unavailable" | "limit_exceeded" | "not_on_sale" | "waitlist", "message": string}}`;
+`{"detail": {"reason": "seats_unavailable" | "limit_exceeded" | "not_on_sale" | "waitlist" | "presale" | "draw_closed", "message": string}}`;
 other errors carry a string `detail`. Unknown IDs are `404`.
 
 ## Events
@@ -105,7 +124,7 @@ other errors carry a string `detail`. Unknown IDs are `404`.
 | `POST /api/events/{id}/open` | | `EventSummary`; opens a `draft` sale, else no change |
 | `POST /api/events/{id}/close` | | `EventSummary`; closes an `on_sale` sale, else no change |
 | `POST /api/events/{id}/cancel` | | `202 {"status": "cancelling"}`; refunds run in the background. Cancelling again retries any that failed |
-| `POST /api/events/{id}/crowd` | | `202 {"status": "coming"}`; simulated buyers take every seat that's left. `409` if the event isn't on sale |
+| `POST /api/events/{id}/crowd` | | `202 {"status": "coming"}`; simulated buyers take every seat that's left. Before the sale opens, they enter the presale draw instead, and during the presale, only the winners among them buy. `409` if the event isn't on sale and its draw isn't open, or if none of them won |
 | `GET /api/events/{id}/sales` | | `{"payments": Payment[]}`, newest first, at most 50 |
 
 ```ts
@@ -120,8 +139,22 @@ interface NewEvent {
   per_customer_limit: number; // 1..10
   opens_at: string | null;    // null: open by hand; now or past: open right away
   closes_at: string | null;   // null: close by hand; else must be after opens_at
+  presale?: {                 // hold a presale draw; opens_at must be in the future
+    places: number;           // 1..1000
+    seconds: number;          // 10..900
+  } | null;
 }
 ```
+
+## The presale draw
+
+| Method and path | Body | Response |
+|---|---|---|
+| `POST /api/events/{id}/draw` | `{"customer": string}` | `{"entered": true}`, or `409` with the reason `draw_closed` |
+
+Customers can enter until the sale opens; entering again changes nothing. Then winners are picked,
+and until the presale is over, anyone else who asks for a hold, or to join the waitlist, is refused
+with the reason `presale`. If nobody entered, there's no presale.
 
 ## The waitlist
 
@@ -169,3 +202,7 @@ reached: the hold is `released`, and the card is refunded if it was charged afte
 | Method and path | Response |
 |---|---|
 | `GET /api/customers/{name}/tickets` | `{"tickets": Ticket[]}`, newest first |
+
+## For demonstration purposes only
+
+`POST /api/crash` crashes the app, without a response.

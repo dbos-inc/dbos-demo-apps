@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, errorMessage } from '../api';
-import { money, plural, seatList, when } from '../format';
+import { clock, money, plural, seatList, when } from '../format';
 import { links } from '../route';
 import type { EventDetail, Hold, Outcome, Ticket } from '../types';
 import { useNow } from '../useNow';
 import { usePolling } from '../usePolling';
+import { DrawEntry, Presale } from './Draw';
+import { shutOut } from './sale';
 import { SeatPicker } from './SeatPicker';
 
 const CARDS = [
@@ -107,7 +109,10 @@ export function Order({ event, customer, picked, room, offset, onClear, onChange
       api
         .getHold(hold.id)
         .then((latest) => {
-          if (!isActive(latest)) finish(latest, latest.status as Outcome, []);
+          if (isActive(latest)) return;
+          finish(latest, latest.status as Outcome, []);
+          // If this page lost touch with the box office, it now knows what happened
+          setFailed(null);
         })
         .catch(() => {});
     }
@@ -139,7 +144,7 @@ export function Order({ event, customer, picked, room, offset, onClear, onChange
       hold,
       'checkout',
       () => api.checkout(hold.id, cards[hold.id] ?? CARDS[0].number),
-      "Your payment didn't go through. Please try again.",
+      "We couldn't reach the box office. If your payment went through, you'll see so here.",
     );
 
   const giveUp = (hold: Hold) =>
@@ -161,6 +166,11 @@ export function Order({ event, customer, picked, room, offset, onClear, onChange
   }
 
   const note = closedNote(event);
+  const { draw } = event;
+  const changed = () => {
+    refresh();
+    onChanged();
+  };
 
   return (
     <aside className="order" aria-label="Your order">
@@ -235,11 +245,16 @@ export function Order({ event, customer, picked, room, offset, onClear, onChange
           </div>
         );
       })}
-      {note ? (
+      {event.status === 'on_sale' && draw?.status === 'presale' && (
+        <Presale draw={draw} customer={customer} offset={offset} />
+      )}
+      {event.status === 'draft' && draw?.status === 'open' ? (
+        <DrawEntry event={event} draw={draw} customer={customer} onChanged={onChanged} />
+      ) : note ? (
         <p>{note}</p>
       ) : !customer ? (
         <p>Enter your name at the top to buy tickets.</p>
-      ) : (
+      ) : shutOut(event, customer) ? null : (
         <SeatPicker
           event={event}
           customer={customer}
@@ -247,10 +262,7 @@ export function Order({ event, customer, picked, room, offset, onClear, onChange
           room={room}
           more={shown.length > 0}
           onClear={onClear}
-          onChanged={() => {
-            refresh();
-            onChanged();
-          }}
+          onChanged={changed}
         />
       )}
     </aside>
@@ -262,11 +274,9 @@ function Countdown({ hold, offset }: { hold: Hold; offset: number }) {
   const expires = Date.parse(hold.expires_at);
   const total = Math.max(1, expires - Date.parse(hold.created_at));
   const left = Math.max(0, expires - now);
-  const seconds = Math.ceil(left / 1000);
-  const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   return (
     <div className={left < 10_000 ? 'countdown low' : 'countdown'}>
-      <span>{left > 0 ? `Yours for ${clock}` : 'Time is up'}</span>
+      <span>{left > 0 ? `Yours for ${clock(left)}` : 'Time is up'}</span>
       <span className="meter">
         <span style={{ width: `${(100 * left) / total}%` }} />
       </span>

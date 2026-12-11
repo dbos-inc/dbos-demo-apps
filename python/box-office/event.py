@@ -5,8 +5,8 @@ Each event is one Event object, addressed by the event's ID. It has two kinds of
 - Outside the object: the event's rows in the box office's own tables (events, seats, holds,
   payments, tickets), which the rest of the app reads with plain SQL. The object's methods
   are the only code that changes those rows.
-- Inside the object: its waitlist, in self.state. Nothing else in the app needs it, except
-  by asking the object.
+- Inside the object: its presale draw, its waitlist, and the sales alerts it has sent, in
+  self.state. Nothing else in the app needs them, except by asking the object.
 
 The two never commit together, so nothing that must always agree is split between them. Where
 a method changes both, it's the workflow that makes sure that both changes happen.
@@ -18,8 +18,9 @@ Each runs with the concurrency its rule needs:
   Postgres keep two of them off the same seat.
 - checkout, release and expire run one at a time per hold, on a queue partitioned by hold
   ID, so a hold can't expire while its card is being charged.
-- create, open_sale, close_sale, cancel and the waitlist's methods run one at a time per
-  event, on a queue partitioned by event ID: the event's mailbox.
+- enter_draw runs concurrently too: each entry has a key of its own in self.state.
+- create, open_sale, end_presale, close_sale, cancel, send_alerts and the waitlist's methods
+  run one at a time per event, on a queue partitioned by event ID: the event's mailbox.
 
 Because holds and checkouts don't wait in the mailbox, the mailbox alone can't keep them
 away from a cancellation. The database does: taking seats and issuing tickets each read the
@@ -27,8 +28,9 @@ event's row FOR SHARE, and cancel's UPDATE of that row waits for them.
 """
 
 import json
+import random
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
 import sqlalchemy as sa
@@ -51,6 +53,11 @@ CHECKOUT = "box-office-checkout"
 # Refunds, several at a time
 REFUNDS = "box-office-refunds"
 
+# The organizer gets an alert when this much of the event, in percent, has been sold
+MILESTONES = (50, 90, 100)
+# In an event's state, the key of a customer's entry in the presale draw starts with this
+ENTRANT = "entrant:"
+
 
 def register_queues() -> None:
     DBOS.register_queue(MAILBOX, partition_concurrency=1, polling_interval_sec=0.1)
@@ -58,9 +65,13 @@ def register_queues() -> None:
     DBOS.register_queue(REFUNDS, worker_concurrency=10, polling_interval_sec=0.2)
 
 
-def in_mailbox(method: Callable[..., Any], *args: Any) -> WorkflowHandle[Any]:
+def in_mailbox(
+    method: Callable[..., Any], *args: Any, delay_seconds: Optional[float] = None
+) -> WorkflowHandle[Any]:
     """Run an event method in the event's mailbox, after the calls already waiting there."""
-    with SetEnqueueOptions(queue_partition_key=method.__self__.object_id):
+    with SetEnqueueOptions(
+        queue_partition_key=method.__self__.object_id, delay_seconds=delay_seconds
+    ):
         return DBOS.enqueue_workflow(MAILBOX, method, *args)
 
 
@@ -96,12 +107,41 @@ NOT_ON_SALE = HoldRefused("not_on_sale", "Tickets for this event aren't on sale.
 WAITLIST = HoldRefused(
     "waitlist", "Other buyers are waiting for seats. Join the waitlist to get in line."
 )
+PRESALE = HoldRefused(
+    "presale", "Only the winners of the presale draw can buy tickets right now."
+)
+DRAW_CLOSED = HoldRefused("draw_closed", "This event's presale draw isn't open.")
 
 
 def over_limit(limit: int) -> HoldRefused:
     return HoldRefused(
         "limit_exceeded", f"You can have at most {limit} seats for this event."
     )
+
+
+def presale_refusal(
+    draw: Optional[dict[str, Any]], customer: str
+) -> Optional[HoldRefused]:
+    """Why the presale draw keeps this customer from buying, if it does."""
+    if draw is None or draw["status"] == "over":
+        return None
+    if draw["status"] == "open":
+        return NOT_ON_SALE  # the sale opens once the winners are picked
+    return None if customer in draw["winners"] else PRESALE
+
+
+@DBOS.step()
+def pick_winners(entrants: list[str], places: int) -> list[str]:
+    """Pick a presale draw's winners. DBOS records a step's result, so a workflow that picks
+    winners and then crashes has the same winners when it recovers."""
+    return sorted(random.sample(entrants, min(places, len(entrants))))
+
+
+@DBOS.step()
+def alert_organizer(event_id: str, message: str) -> datetime:
+    """Tell the organizer something. This stands in for an email. Returns when it was sent."""
+    DBOS.logger.info(f"Alert for the organizer of {event_id}: {message}")
+    return datetime.now(timezone.utc)
 
 
 def enqueue_in_transaction(
@@ -183,21 +223,72 @@ class Event(DurableObject):
         another changing it in between."""
         return self.state.get("waitlist", default=[])
 
+    def draw(self) -> Optional[dict[str, Any]]:
+        """The presale draw, if the event has one. Its status is "open" until the sale opens,
+        then "presale" while only its winners can buy, and then "over".
+
+        Like the waitlist, only methods in the mailbox change it."""
+        return self.state.get("draw")
+
+    def entrants(self) -> list[str]:
+        """The customers who have entered the presale draw."""
+        keys = self.state.keys()
+        return [key.removeprefix(ENTRANT) for key in keys if key.startswith(ENTRANT)]
+
+    def alerts(self) -> list[dict[str, Any]]:
+        """The sales alerts that the organizer has been sent, the earliest first."""
+        return self.state.get("alerts", default=[])
+
     # ---- In the mailbox: one at a time per event ----
 
     @DBOS.workflow()
     def create(self, spec: dict[str, Any]) -> None:
         """Set up the event and its seats, and schedule its sale."""
-        self._insert(spec)
+        spec = dict(spec)
+        presale = spec.pop("presale", None)
+        if presale is not None:
+            # places: how many will win. seconds: how long they have before everyone can buy.
+            draw = {"status": "open", **presale, "winners": [], "ends_at": None}
+            self.state.set("draw", draw)
+        self._insert(spec, has_draw=presale is not None)
 
     @DBOS.workflow()
     def open_sale(self) -> None:
+        """Open the sale, at first only to the winners of the presale draw if there is one."""
+        # The winners are picked before the sale opens, so nobody else can get in first
+        self._hold_draw()
         self._set_status("draft", "on_sale")
+
+    def _hold_draw(self) -> None:
+        draw = self.draw()
+        if draw is None or draw["status"] != "open":
+            return
+        winners = pick_winners(self.entrants(), draw["places"])
+        if not winners:
+            self.state.set("draw", {**draw, "status": "over"})
+            return
+        ends_at = self._from_now(draw["seconds"])
+        self.state.set(
+            "draw",
+            {**draw, "status": "presale", "winners": winners, "ends_at": ends_at},
+        )
+        in_mailbox(self.end_presale, delay_seconds=draw["seconds"])
+
+    @DBOS.workflow()
+    def end_presale(self) -> None:
+        """Let everyone buy, not only the winners of the presale draw."""
+        self._end_presale()
+
+    def _end_presale(self) -> None:
+        draw = self.draw()
+        if draw is not None and draw["status"] == "presale":
+            self.state.set("draw", {**draw, "status": "over"})
 
     @DBOS.workflow()
     def close_sale(self) -> None:
         self._set_status("on_sale", "closed")
         self.state.clear("waitlist")
+        self._end_presale()
 
     @DBOS.workflow()
     def cancel(self) -> int:
@@ -206,6 +297,7 @@ class Event(DurableObject):
         """
         payment_ids = self._stop_sale()
         self.state.clear("waitlist")
+        self.state.clear("draw")
         # Each refund's workflow ID comes from this workflow's, so a recovered cancellation
         # waits for the refunds it already started, but cancelling again starts new ones
         handles = [
@@ -223,6 +315,9 @@ class Event(DurableObject):
         sale = self._sale_for(customer)
         if not sale["on_sale"]:
             return NOT_ON_SALE.result()
+        refusal = presale_refusal(self.draw(), customer)
+        if refusal is not None:
+            return refusal.result()
         if sale["room"] <= 0:
             return over_limit(sale["limit"]).result()
         waitlist = self.waitlist()
@@ -269,7 +364,35 @@ class Event(DurableObject):
             waitlist = waitlist[1:]
             self.state.set("waitlist", waitlist)
 
+    @DBOS.workflow()
+    def send_alerts(self) -> None:
+        """Alert the organizer to each sales milestone that has been reached, once."""
+        for percent in self._new_milestones():
+            message = "Sold out" if percent == 100 else f"{percent}% sold"
+            sent_at = alert_organizer(self.object_id, message)
+            alert = {"percent": percent, "message": message, "sent_at": sent_at}
+            self.state.set("alerts", self.alerts() + [alert])
+
+    def _new_milestones(self) -> list[int]:
+        """The milestones that sales have reached, but the organizer hasn't been told about."""
+        told = {alert["percent"] for alert in self.alerts()}
+        sold = self._percent_sold()
+        return [m for m in MILESTONES if m <= sold and m not in told]
+
     # ---- Concurrent: any number at once ----
+
+    @DBOS.workflow()
+    def enter_draw(self, customer: str) -> dict[str, Any]:
+        """Enter the presale draw. Returns {"entered": True} or {"refused": ...}.
+
+        This doesn't wait in the mailbox. If each entry were added to one list, two customers
+        entering at once could overwrite each other, so each is a key of its own instead.
+        """
+        draw = self.draw()
+        if draw is None or draw["status"] != "open":
+            return DRAW_CLOSED.result()
+        self.state.set(ENTRANT + customer, True)
+        return {"entered": True}
 
     @DBOS.workflow()
     def hold(
@@ -277,9 +400,14 @@ class Event(DurableObject):
     ) -> dict[str, Any]:
         """Hold seats for a customer: these seats, or this many of the best available.
         Returns {"hold": ...} or {"refused": {"reason": ..., "message": ...}}."""
+        # This is self.draw() and self.waitlist(), in one read
+        inside = self.state.get_many(["draw", "waitlist"])
+        refusal = presale_refusal(inside.get("draw"), customer)
+        if refusal is not None:
+            return refusal.result()
         # Any seats that are free belong to the customers in line. This doesn't wait in the
         # mailbox, so someone may join the line after it looks, but then it was here first.
-        if self.waitlist():
+        if inside.get("waitlist"):
             return WAITLIST.result()
         try:
             return {"hold": self._take_seats(DBOS.workflow_id, customer, seats, count)}
@@ -330,6 +458,8 @@ class Event(DurableObject):
         if outcome == "cancelled":
             # The event was cancelled while the card was being charged
             DBOS.enqueue_workflow(REFUNDS, self.void, payment_id)
+        elif self._new_milestones():
+            in_mailbox(self.send_alerts)
         return outcome
 
     @DBOS.workflow()
@@ -368,11 +498,12 @@ class Event(DurableObject):
     # ---- Transactions on the box office's tables ----
 
     @ds.transaction(isolation_level="READ COMMITTED")
-    def _insert(self, spec: dict[str, Any]) -> None:
+    def _insert(self, spec: dict[str, Any], has_draw: bool) -> None:
         s = ds.sql_session()
         now = s.execute(sa.text("SELECT clock_timestamp()")).scalar_one()
         opens_at, closes_at = spec["opens_at"], spec["closes_at"]
-        on_sale = opens_at is not None and opens_at <= now
+        # An event with a presale draw always opens by way of open_sale, which holds the draw
+        on_sale = opens_at is not None and opens_at <= now and not has_draw
         s.execute(
             sa.text("""
                 INSERT INTO box_office.events (id, name, venue, starts_at, status, price_cents,
@@ -594,6 +725,35 @@ class Event(DurableObject):
             .one()
         )
         return dict(sale)
+
+    @ds.transaction(isolation_level="READ COMMITTED")
+    def _percent_sold(self) -> int:
+        """How much of the event has been sold, rounded down: 0 if it's been cancelled."""
+        return (
+            ds.sql_session()
+            .execute(
+                sa.text(
+                    "SELECT count(*) FILTER (WHERE s.status = 'sold') * 100 / nullif(count(*), 0) "
+                    "FROM box_office.seats s JOIN box_office.events e ON e.id = s.event_id "
+                    "WHERE e.id = :id AND e.status <> 'cancelled'"
+                ),
+                {"id": self.object_id},
+            )
+            .scalar_one()
+            or 0
+        )
+
+    @ds.transaction(isolation_level="READ COMMITTED")
+    def _from_now(self, seconds: int) -> datetime:
+        """The time this many seconds from now, by the database's clock."""
+        return (
+            ds.sql_session()
+            .execute(
+                sa.text("SELECT clock_timestamp() + make_interval(secs => :seconds)"),
+                {"seconds": seconds},
+            )
+            .scalar_one()
+        )
 
     @ds.transaction(isolation_level="READ COMMITTED")
     def _seconds_left(self, hold_id: str) -> float:
