@@ -5,7 +5,7 @@ description = "Always-on agents that watch Hacker News, built with DBOS durable 
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "dbos",
+    "dbos==3.8.0a21",
     "fastapi[standard]>=0.121.1",
     "httpx>=0.28.0",
     "openai>=2.0.0",
@@ -17,11 +17,6 @@ dev = [
     "isort>=7.0.0",
     "pytest>=8.0.0",
 ]
-
-# Durable objects are not released yet, so pin the commit from
-# https://github.com/dbos-inc/dbos-transact-py/pull/992
-[tool.uv.sources]
-dbos = { git = "https://github.com/dbos-inc/dbos-transact-py", rev = "c02ee93a6e472e56a17b4ea2e439b725e0114df7" }
 
 [tool.isort]
 profile = "black"
