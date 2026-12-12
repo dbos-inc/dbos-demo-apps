@@ -91,9 +91,3 @@ Run the tests, which use SQLite unless you set `DBOS_TEST_DATABASE_URL` (its DBO
 ```bash
 uv run pytest
 ```
-
-Measure how well scouts find and pick stories, using your OpenAI key:
-
-```bash
-uv run python -m evals.run
-```
