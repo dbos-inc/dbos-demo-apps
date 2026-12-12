@@ -10,6 +10,9 @@ resolution-markers = [
     "(python_full_version < '3.13' and sys_platform != 'emscripten') or (python_full_version < '3.12' and sys_platform == 'emscripten')",
 ]
 
+[manifest]
+constraints = [{ name = "dbos-enterprise", specifier = ">=3.8.0a0" }]
+
 [[package]]
 name = "agent-detector"
 version = "2.0.0"
@@ -294,6 +297,23 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/de/cb/d412ccce213407a2e26c600f7c6325dc2615d1ae324954f76efb789507de/dbos-3.8.0a21.tar.gz", hash = "sha256:d76a9ac286f78ca0285384bebc72b409f8bc1b37624e4517569e058ef5596b45", size = 717833, upload-time = "2026-12-11T23:51:32.848Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/1d/88/eb152792da238124aca2e42839c05a245c9d185adb16c383b06bc1134cca/dbos-3.8.0a21-py3-none-any.whl", hash = "sha256:4074273b61cee514f19cbda3a730f409b03d187258c321a356eb14dec45a378b", size = 329416, upload-time = "2026-12-11T23:51:31.147Z" },
+]
+
+[package.optional-dependencies]
+enterprise = [
+    { name = "dbos-enterprise" },
+]
+
+[[package]]
+name = "dbos-enterprise"
+version = "3.8.0a12"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "dbos" },
+    { name = "websockets" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9b/11/53bf42049271c4f5ed5f59e0f3362fc398d7fd9232b09d90e24b356a76bb/dbos_enterprise-3.8.0a12-py3-none-any.whl", hash = "sha256:7bd156fee4470fc513d6a46b8a4b3042ed8b67d687bac6f03f4d187e9f3b03e0", size = 103409, upload-time = "2026-12-11T23:51:17.238Z" },
 ]
 
 [[package]]
@@ -1928,7 +1948,7 @@ name = "scouts"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
-    { name = "dbos" },
+    { name = "dbos", extra = ["enterprise"] },
     { name = "fastapi", extra = ["standard"] },
     { name = "httpx" },
     { name = "openai" },
@@ -1943,7 +1963,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dbos", specifier = "==3.8.0a21" },
+    { name = "dbos", extras = ["enterprise"], specifier = "==3.8.0a21" },
     { name = "fastapi", extras = ["standard"], specifier = ">=0.121.1" },
     { name = "httpx", specifier = ">=0.28.0" },
     { name = "openai", specifier = ">=2.0.0" },

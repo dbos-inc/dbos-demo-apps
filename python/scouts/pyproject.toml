@@ -5,7 +5,7 @@ description = "Always-on agents that watch Hacker News, built with DBOS durable 
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "dbos==3.8.0a21",
+    "dbos[enterprise]==3.8.0a21",
     "fastapi[standard]>=0.121.1",
     "httpx>=0.28.0",
     "openai>=2.0.0",
@@ -24,3 +24,8 @@ profile = "black"
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+
+[tool.uv]
+# The DBOS preview's enterprise extra needs a pre-release of dbos-enterprise,
+# which uv only installs when the project asks for one itself
+constraint-dependencies = ["dbos-enterprise>=3.8.0a0"]
