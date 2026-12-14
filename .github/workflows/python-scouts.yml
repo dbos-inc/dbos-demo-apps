@@ -1,0 +1,92 @@
+name: CI for Python Scouts
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - 'python/scouts/**'
+      - '.github/workflows/python-scouts.yml'
+  pull_request:
+    types:
+      - ready_for_review
+      - opened
+      - reopened
+      - synchronize
+    paths:
+      - 'python/scouts/**'
+      - '.github/workflows/python-scouts.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # Service container for Postgres
+    services:
+      # Label used to access the service container.
+      pgtest:
+        image: postgres:16
+        env:
+          # Specify the password for Postgres superuser.
+          POSTGRES_PASSWORD: dbos
+        # Set health checks to wait until postgres has started
+        options: >-
+          --name pgtest
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          # Maps tcp port 5432 on service container to the host
+          - 5432:5432
+
+    defaults:
+      run:
+        working-directory: python/scouts
+
+    steps:
+      - name: Checkout demo app
+        uses: actions/checkout@v4
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install Dependencies
+        run: uv sync --locked
+
+      - name: Test on SQLite
+        run: uv run pytest
+
+      - name: Test on Postgres
+        run: uv run pytest
+        env:
+          DBOS_TEST_DATABASE_URL: postgresql://postgres:dbos@localhost:5432/scouts_test
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    defaults:
+      run:
+        working-directory: python/scouts/frontend
+
+    steps:
+      - name: Checkout demo app
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
