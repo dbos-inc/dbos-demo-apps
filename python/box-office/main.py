@@ -231,8 +231,8 @@ def send_crowd(event_id: str) -> dict[str, str]:
 
 @app.post("/api/events/{event_id}/draw")
 def enter_draw(event_id: str, body: NewEntrant) -> dict[str, Any]:
-    # Called directly, like a hold
-    result = find_event(event_id).enter_draw(body.customer)
+    # Waits in the mailbox, so an entry can't slip in while the winners are being picked
+    result = result_of(in_mailbox(find_event(event_id).enter_draw, body.customer))
     if "refused" in result:
         raise HTTPException(409, result["refused"])
     return result

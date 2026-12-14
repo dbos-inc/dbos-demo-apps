@@ -42,8 +42,8 @@ const METHODS: { method: string; scope: string; how: string }[] = [
   },
   {
     method: 'enter_draw',
-    scope: 'Concurrent',
-    how: 'Many at once. Each entry in the presale draw has its own key in self.state.',
+    scope: 'One at a time per event',
+    how: "Waits its turn in the event's mailbox, so no entry slips in while the winners are picked. Each entry has its own key in self.state.",
   },
   {
     method: 'end_presale',

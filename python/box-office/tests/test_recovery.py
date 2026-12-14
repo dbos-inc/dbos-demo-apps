@@ -13,6 +13,7 @@ from tests.crash import CRASHED
 from tests.test_event import (
     CARD,
     draw_event,
+    enter,
     hold_status,
     line,
     new_event,
@@ -85,7 +86,7 @@ def test_crash_during_offer(dbos: None) -> None:
 def test_crash_during_draw(dbos: None) -> None:
     event = draw_event(places=5)
     for n in range(20):
-        event.enter_draw(f"fan-{n}")
+        enter(event, f"fan-{n}")
 
     DBOS.destroy()
     crash("draw", event.object_id)

@@ -18,9 +18,9 @@ Each runs with the concurrency its rule needs:
   Postgres keep two of them off the same seat.
 - checkout, release and expire run one at a time per hold, on a queue partitioned by hold
   ID, so a hold can't expire while its card is being charged.
-- enter_draw runs concurrently too: each entry has a key of its own in self.state.
-- create, open_sale, end_presale, close_sale, cancel, send_alerts and the waitlist's methods
-  run one at a time per event, on a queue partitioned by event ID: the event's mailbox.
+- create, open_sale, end_presale, close_sale, cancel, send_alerts, enter_draw and the
+  waitlist's methods run one at a time per event, on a queue partitioned by event ID: the
+  event's mailbox.
 
 Because holds and checkouts don't wait in the mailbox, the mailbox alone can't keep them
 away from a cancellation. The database does: taking seats and issuing tickets each read the
@@ -57,6 +57,8 @@ REFUNDS = "box-office-refunds"
 MILESTONES = (50, 90, 100)
 # In an event's state, the key of a customer's entry in the presale draw starts with this
 ENTRANT = "entrant:"
+# How long a refund of a charge that issued no tickets waits before trying the provider again
+VOID_RETRY_SECONDS = 30.0
 
 
 def register_queues() -> None:
@@ -255,7 +257,15 @@ class Event(DurableObject):
     @DBOS.workflow()
     def open_sale(self) -> None:
         """Open the sale, at first only to the winners of the presale draw if there is one."""
-        # The winners are picked before the sale opens, so nobody else can get in first
+        # An event whose closing time has passed while it waited closes instead. Its closing
+        # timer has fired already, and found it hadn't opened.
+        if self._close_if_past_closing():
+            draw = self.draw()
+            if draw is not None and draw["status"] == "open":
+                self.state.set("draw", {**draw, "status": "over"})  # no winners
+            return
+        # The winners are picked before the sale opens, so nobody else can get in first. If
+        # the closing time passes after this, the closing timer waits its turn in the mailbox.
         self._hold_draw()
         self._set_status("draft", "on_sale")
 
@@ -379,20 +389,21 @@ class Event(DurableObject):
         sold = self._percent_sold()
         return [m for m in MILESTONES if m <= sold and m not in told]
 
-    # ---- Concurrent: any number at once ----
-
     @DBOS.workflow()
     def enter_draw(self, customer: str) -> dict[str, Any]:
         """Enter the presale draw. Returns {"entered": True} or {"refused": ...}.
 
-        This doesn't wait in the mailbox. If each entry were added to one list, two customers
-        entering at once could overwrite each other, so each is a key of its own instead.
+        This waits in the mailbox, so an entry can't slip in after open_sale has read the
+        entrants, and then not be in the draw. Each entry is a key of its own, so entering
+        writes one small value, not a list of everyone who has entered.
         """
         draw = self.draw()
         if draw is None or draw["status"] != "open":
             return DRAW_CLOSED.result()
         self.state.set(ENTRANT + customer, True)
         return {"entered": True}
+
+    # ---- Concurrent: any number at once ----
 
     @DBOS.workflow()
     def hold(
@@ -423,8 +434,17 @@ class Event(DurableObject):
 
     @DBOS.workflow()
     def void(self, payment_id: str) -> None:
-        """Refund whatever was charged by a checkout that issued no tickets."""
-        refund_charge(payment_id)
+        """Refund whatever was charged by a checkout that issued no tickets.
+
+        No payment row records this charge, so nothing would find it again if this gave up.
+        It keeps trying until the provider answers: DBOS sleeps durably, so a crash between
+        tries doesn't end it either."""
+        while True:
+            try:
+                refund_charge(payment_id)
+                return
+            except error.DBOSMaxStepRetriesExceeded:
+                DBOS.sleep(VOID_RETRY_SECONDS)
 
     # ---- One at a time per hold ----
 
@@ -541,6 +561,19 @@ class Event(DurableObject):
                 args=[],
                 run_at=run_at,
             )
+
+    @ds.transaction(isolation_level="READ COMMITTED")
+    def _close_if_past_closing(self) -> bool:
+        """Close an event that hasn't opened, if its closing time has passed."""
+        closed = ds.sql_session().execute(
+            sa.text(
+                "UPDATE box_office.events SET status = 'closed' "
+                "WHERE id = :id AND status = 'draft' AND closes_at <= clock_timestamp() "
+                "RETURNING id"
+            ),
+            {"id": self.object_id},
+        )
+        return closed.first() is not None
 
     @ds.transaction(isolation_level="READ COMMITTED")
     def _set_status(self, from_status: str, to_status: str) -> None:

@@ -11,7 +11,7 @@ import time
 from typing import Optional
 from uuid import uuid4
 
-from event import Event, for_hold
+from event import Event, for_hold, in_mailbox
 from payments import DECLINED_CARD, tokenize_card
 
 BUYERS_AT_ONCE = 30
@@ -36,7 +36,9 @@ def send(event: Event, limit: int) -> list[threading.Thread]:
     draw = event.draw()
     if draw is not None and draw["status"] == "open":
         buyers = [
-            threading.Thread(target=event.enter_draw, args=(_new_name(),), daemon=True)
+            threading.Thread(
+                target=in_mailbox, args=(event.enter_draw, _new_name()), daemon=True
+            )
             for _ in range(BUYERS_AT_ONCE)
         ]
     elif draw is not None and draw["status"] == "presale":

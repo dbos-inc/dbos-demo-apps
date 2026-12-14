@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pytest
-from dbos import DBOS, SetWorkflowID, WorkflowHandle
+from dbos import DBOS, SetWorkflowID, WorkflowHandle, error
 
 import event as event_module
 import payments
@@ -93,6 +93,10 @@ def open_seats(event: Event, customer: str) -> list[str]:
 
 def join(event: Event, customer: str, count: int) -> dict[str, Any]:
     return in_mailbox(event.join_waitlist, customer, count).get_result()
+
+
+def enter(event: Event, customer: str) -> dict[str, Any]:
+    return in_mailbox(event.enter_draw, customer).get_result()
 
 
 def give_back(event: Event, hold_id: str) -> str:
@@ -247,6 +251,18 @@ def test_scheduled_sale(dbos: None) -> None:
     eventually(lambda: status(event) == "closed")
 
 
+def test_opening_after_the_closing_time(dbos: None) -> None:
+    # The sale's closing timer finds it hasn't opened, so does nothing
+    closes_at = datetime.now(timezone.utc) + timedelta(seconds=1)
+    event = new_event(opens_at=None, closes_at=closes_at)
+    DBOS.retrieve_workflow(f"close-{event.object_id}").get_result()
+    assert status(event) == "draft"
+    # Opening it by hand afterwards closes it instead
+    in_mailbox(event.open_sale).get_result()
+    assert status(event) == "closed"
+    assert event.hold("ada", None, 1)["refused"]["reason"] == "not_on_sale"
+
+
 def test_cancel_refunds_everyone(dbos: None) -> None:
     event = new_event()
     bought = [event.hold(c, None, 2)["hold"] for c in ("ada", "bob")]
@@ -307,12 +323,24 @@ def test_charge_fails(dbos: None, monkeypatch: pytest.MonkeyPatch) -> None:
         raise TimeoutError("The provider charged the card, but didn't say so in time")
 
     monkeypatch.setattr(payments, "provider_charge", always_times_out)
+    # The provider is down for a while, and the refund's retries run out twice
+    refund, refunds = event_module.refund_charge, []
+
+    def down_for_a_while(payment_id: str) -> None:
+        refunds.append(payment_id)
+        if len(refunds) <= 2:
+            raise error.DBOSMaxStepRetriesExceeded("refund_charge", 10, [])
+        refund(payment_id)
+
+    monkeypatch.setattr(event_module, "refund_charge", down_for_a_while)
+    monkeypatch.setattr(event_module, "VOID_RETRY_SECONDS", 0.1)
     assert checkout(event, hold["id"]) == "failed"
-    # The customer gets their money back, and everyone else can buy the seats
+    # Everyone else can buy the seats, and the customer gets their money back in the end
     assert hold_status(hold["id"]) == "released"
     assert set(seats(event).values()) == {"available"}
     assert allowance(event, "ada") == 0
     eventually(lambda: sql("SELECT refunded FROM provider.charges") == [(True,)])
+    assert len(refunds) == 3
 
 
 def test_cancel_again_retries_refunds(
@@ -447,13 +475,11 @@ def open_sale(event: Event) -> None:
 def test_presale_draw(dbos: None) -> None:
     event = draw_event(places=2, seconds=6)
     customers = [f"fan-{n}" for n in range(8)]
-    # Entries are all made at once, and none is lost
+    # Entries made all at once wait their turn in the mailbox, and none is lost
     with ThreadPoolExecutor(8) as pool:
-        results = list(pool.map(event.enter_draw, customers))
+        results = list(pool.map(lambda customer: enter(event, customer), customers))
     assert results == [{"entered": True}] * 8
-    assert event.enter_draw("fan-0") == {
-        "entered": True
-    }  # again, which changes nothing
+    assert enter(event, "fan-0") == {"entered": True}  # again, which changes nothing
     assert event.entrants() == customers
     assert event.hold("fan-0", None, 1)["refused"]["reason"] == "not_on_sale"
 
@@ -470,7 +496,7 @@ def test_presale_draw(dbos: None) -> None:
     for customer in (loser, "stranger"):
         assert event.hold(customer, None, 1)["refused"]["reason"] == "presale"
         assert join(event, customer, 1)["refused"]["reason"] == "presale"
-    assert event.enter_draw("late")["refused"]["reason"] == "draw_closed"
+    assert enter(event, "late")["refused"]["reason"] == "draw_closed"
 
     # Opening the sale again, as its timer will, doesn't hold another draw
     open_sale(event)
@@ -481,9 +507,21 @@ def test_presale_draw(dbos: None) -> None:
     assert "hold" in event.hold(loser, None, 1)
 
 
+def test_entering_while_the_winners_are_picked(dbos: None) -> None:
+    # An entry is in the draw, or refused: never told it's in, and then left out
+    event = draw_event(places=5)
+    before = in_mailbox(event.enter_draw, "ada")
+    opening = in_mailbox(event.open_sale)
+    after = in_mailbox(event.enter_draw, "bob")
+    assert before.get_result() == {"entered": True}
+    opening.get_result()
+    assert after.get_result()["refused"]["reason"] == "draw_closed"
+    assert (event.draw() or {})["winners"] == ["ada"]
+
+
 def test_presale_draw_that_everyone_wins(dbos: None) -> None:
     event = draw_event(places=5)
-    event.enter_draw("ada")
+    enter(event, "ada")
     open_sale(event)
     assert (event.draw() or {})["winners"] == ["ada"]
 
@@ -506,18 +544,18 @@ def test_presale_draw_when_it_is_already_time(dbos: None) -> None:
 def test_presale_ends_with_the_sale(dbos: None) -> None:
     closed, cancelled = draw_event(places=1), draw_event(places=1)
     for event in (closed, cancelled):
-        event.enter_draw("ada")
+        enter(event, "ada")
     open_sale(closed)
     in_mailbox(closed.close_sale).get_result()
     assert (closed.draw() or {})["status"] == "over"
     in_mailbox(cancelled.cancel).get_result()
     assert cancelled.draw() is None
-    assert cancelled.enter_draw("bob")["refused"]["reason"] == "draw_closed"
+    assert enter(cancelled, "bob")["refused"]["reason"] == "draw_closed"
 
 
 def test_no_presale_draw(dbos: None) -> None:
     event = new_event()
-    assert event.enter_draw("ada")["refused"]["reason"] == "draw_closed"
+    assert enter(event, "ada")["refused"]["reason"] == "draw_closed"
 
 
 def told(event: Event) -> list[str]:

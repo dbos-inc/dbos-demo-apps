@@ -104,7 +104,8 @@ If the app crashes between the two, the workflow recovers, finds that it has alr
 ### The presale draw
 
 Until the sale opens, customers can enter the draw.
-Many may enter at once, so their entries don't wait in the mailbox. If each one were added to a list, two customers entering together could overwrite each other, so each entry is a key of its own:
+Entries wait in the mailbox, like the waitlist's methods, so none can slip in while `open_sale` is picking the winners and be left out of the draw.
+Each entry is a key of its own, so entering writes one small value, not a list of everyone who has entered:
 
 ```python
 self.state.set(ENTRANT + customer, True)
@@ -130,8 +131,7 @@ So the Event's methods don't all run the same way:
 |---|---|---|
 | `hold` | Concurrently, called directly | Row locks in Postgres keep two buyers off the same seat. `FOR UPDATE SKIP LOCKED` lets buyers who ask for "best available" pass each other by. |
 | `checkout`, `release`, `expire` | One at a time per hold, on a queue partitioned by hold ID | A hold can't expire while its card is being charged, and a second click on "Pay" gets the first one's outcome. |
-| `enter_draw` | Concurrently, called directly | Each entry has a key of its own. |
-| `create`, `open_sale`, `end_presale`, `close_sale`, `cancel`, `join_waitlist`, `leave_waitlist`, `offer_seats`, `send_alerts` | One at a time per event, on a queue partitioned by event ID: the event's mailbox | Changes to the sale never overlap, and nor do changes to the waitlist or the draw. |
+| `create`, `open_sale`, `end_presale`, `close_sale`, `cancel`, `enter_draw`, `join_waitlist`, `leave_waitlist`, `offer_seats`, `send_alerts` | One at a time per event, on a queue partitioned by event ID: the event's mailbox | Changes to the sale never overlap, and nor do changes to the waitlist or the draw. |
 
 Because holds and checkouts don't wait in the mailbox, the mailbox alone can't keep them away from a cancellation.
 The database does: taking seats and issuing tickets each read the event's row `FOR SHARE`, and `cancel`'s `UPDATE` of that row waits for them.
