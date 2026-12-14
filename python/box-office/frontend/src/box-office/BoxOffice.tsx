@@ -6,11 +6,21 @@ import { EventPage } from './EventPage';
 import { MyTickets } from './MyTickets';
 
 const CUSTOMER_KEY = 'box-office-customer';
+// Number codes that a random name mustn't contain: hate symbols (88, 1488), 1312, and the ones
+// people snigger at (69, 420, 8008).
+const UNLUCKY = ['88', '1312', '69', '420', '8008'];
+
+function guestNumber(): string {
+  for (;;) {
+    const number = String(Math.floor(1000 + Math.random() * 9000));
+    if (!UNLUCKY.some((code) => number.includes(code))) return number;
+  }
+}
 
 function initialCustomer() {
   const saved = localStorage.getItem(CUSTOMER_KEY);
   if (saved !== null) return saved;
-  const name = `guest-${Math.floor(1000 + Math.random() * 9000)}`;
+  const name = `guest-${guestNumber()}`;
   localStorage.setItem(CUSTOMER_KEY, name);
   return name;
 }

@@ -18,6 +18,9 @@ BUYERS_AT_ONCE = 30
 CARD = "4242 4242 4242 4242"
 # What the names of everyone in the crowd start with
 NAME = "crowd-"
+# Number codes that a random name mustn't contain: hate symbols (88, 1488), 1312, and the
+# ones people snigger at (69, 420, 8008).
+UNLUCKY = ("88", "1312", "69", "420", "8008")
 # How long the crowd hangs around once it can't find seats, in case any come back. It takes a
 # declined card about this long to give its seats back.
 PATIENCE_SECONDS = 5.0
@@ -53,7 +56,10 @@ def send(event: Event, limit: int) -> list[threading.Thread]:
 
 
 def _new_name() -> str:
-    return f"{NAME}{uuid4().hex[:6]}"
+    while True:
+        suffix = uuid4().hex[:6]
+        if not any(code in suffix for code in UNLUCKY):
+            return f"{NAME}{suffix}"
 
 
 def _buy(event: Event, limit: int, customer: str) -> Optional[str]:

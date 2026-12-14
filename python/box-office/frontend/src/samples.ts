@@ -5,10 +5,10 @@ const pick = <T>(items: readonly T[]): T => items[Math.floor(Math.random() * ite
 
 const ACTS = [
   'The Stonebreakers', 'Post Ingres', 'The Grateful Dead Tuples', 'Rage Against the Vacuum',
-  'Queries of the Stone Age', 'Fleetwood MVCC', 'Blink-5432', 'Join Division',
+  'Queries of the Stone Age', 'Fleetwood MVCC', 'Blink-5432', 'The Talking Heaps',
   'Foreign Key Fighters', 'Foreign Data Rappers', 'Red Hot Standbys', 'Earth, Wind & WAL',
-  'Crosstab, Stills & Hash', 'Idle in Transaction', 'The Phantom Reads', 'The Rolling Backs',
-  'The B-Trees', 'The Cartesian Products', 'Little Bobby Tables', 'Jason B and the Operators',
+  'Idle in Transaction', 'The Phantom Reads', 'The Rolling Backs', 'The B-Trees',
+  'The Cartesian Products', 'Little Bobby Tables', 'Jason B and the Operators',
   'Slonik and the Elephants', 'Skip Locked',
 ] as const;
 
@@ -22,16 +22,16 @@ const FORMATS = [
 ] as const;
 
 const SHOWS = [
-  'Gone with the WAL', 'To B-Tree or Not to B-Tree', 'Much Ado About NULL',
-  'Night of the Living Dead Tuples', 'Fear and Locking in Las Vegas', 'Some Like It HOT',
-  'The Postmaster Always Rings Twice', 'Waiting for Autovacuum', 'EXPLAIN ANALYZE This',
-  'Dial M for MVCC', 'Lock, Stock and Two-Phase Commit', 'VACUUM FULL: The Musical',
-  'Wraparound: Two Billion Transactions Later', 'How Do You Pronounce PostgreSQL? A Debate',
+  'To B-Tree or Not to B-Tree', 'Much Ado About NULL', 'Night of the Living Dead Tuples',
+  'Some Like It HOT', 'The Postmaster Always Rings Twice', 'Waiting for Autovacuum',
+  'EXPLAIN ANALYZE This', 'Dial M for MVCC', 'Lock, Stock and Two-Phase Commit',
+  'VACUUM FULL: The Musical', 'Wraparound: Two Billion Transactions Later',
+  'How Do You Pronounce PostgreSQL? A Debate',
 ] as const;
 
 const PLACES = [
-  'Tom Lane', 'Berkeley', 'Port 5432', 'Shared Buffers', 'Public Schema', 'Checkpoint',
-  'Slonik', 'Tablespace',
+  'Berkeley', 'Port 5432', 'Shared Buffers', 'Public Schema', 'Checkpoint', 'Slonik',
+  'Tablespace',
 ] as const;
 
 const BUILDINGS = [
@@ -40,8 +40,7 @@ const BUILDINGS = [
 
 const VENUES = [
   'The Connection Pool', 'The PgBouncer (Two-Connection Minimum)', 'Red Rows Amphitheater',
-  'Madison Tablespace Garden', 'Royal Albert Heap', 'Fillfactor West', 'CBGIN',
-  'The Hot Standby Lounge', 'The TOAST Table',
+  'Madison Tablespace Garden', 'Royal Albert Heap', 'Fillfactor West', 'CBGIN', 'The TOAST Table',
 ] as const;
 
 export function sampleEventName(): string {
