@@ -10,9 +10,6 @@ resolution-markers = [
     "(python_full_version < '3.13' and sys_platform != 'emscripten') or (python_full_version < '3.12' and sys_platform == 'emscripten')",
 ]
 
-[manifest]
-constraints = [{ name = "dbos-enterprise", specifier = ">=3.8.0a0" }]
-
 [[package]]
 name = "agent-detector"
 version = "2.0.0"
@@ -283,7 +280,7 @@ wheels = [
 
 [[package]]
 name = "dbos"
-version = "3.8.0a21"
+version = "3.8.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -294,9 +291,9 @@ dependencies = [
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/de/cb/d412ccce213407a2e26c600f7c6325dc2615d1ae324954f76efb789507de/dbos-3.8.0a21.tar.gz", hash = "sha256:d76a9ac286f78ca0285384bebc72b409f8bc1b37624e4517569e058ef5596b45", size = 717833, upload-time = "2026-12-11T23:51:32.848Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f6/09/4679433d390597a7d218621e7e8105d6d33d74a6e98e1ab70ba09bb93aa7/dbos-3.8.0.tar.gz", hash = "sha256:8140850cc980365da807ccb41824d1a85578a47190579b721b8b424f4b537424", size = 717663, upload-time = "2026-12-15T16:46:20.965Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1d/88/eb152792da238124aca2e42839c05a245c9d185adb16c383b06bc1134cca/dbos-3.8.0a21-py3-none-any.whl", hash = "sha256:4074273b61cee514f19cbda3a730f409b03d187258c321a356eb14dec45a378b", size = 329416, upload-time = "2026-12-11T23:51:31.147Z" },
+    { url = "https://files.pythonhosted.org/packages/9a/04/d92d0cc3880d3406bd601721e22c52ac5d797821e3b0f92a56b8a803d124/dbos-3.8.0-py3-none-any.whl", hash = "sha256:9a9b07a82fd9efd244868651d496cb1e9878e646b3b7390cd7df076639ab5250", size = 329374, upload-time = "2026-12-15T16:46:18.982Z" },
 ]
 
 [package.optional-dependencies]
@@ -306,14 +303,14 @@ enterprise = [
 
 [[package]]
 name = "dbos-enterprise"
-version = "3.8.0a12"
+version = "3.8.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "dbos" },
     { name = "websockets" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9b/11/53bf42049271c4f5ed5f59e0f3362fc398d7fd9232b09d90e24b356a76bb/dbos_enterprise-3.8.0a12-py3-none-any.whl", hash = "sha256:7bd156fee4470fc513d6a46b8a4b3042ed8b67d687bac6f03f4d187e9f3b03e0", size = 103409, upload-time = "2026-12-11T23:51:17.238Z" },
+    { url = "https://files.pythonhosted.org/packages/b3/7d/aeaf6a747ff38cffda3a098419375f386b082c86b4cf0a9686362aa3c9d1/dbos_enterprise-3.8.0-py3-none-any.whl", hash = "sha256:77a1417cd876c3dbafbde547cafb0a57f040dc948b20986519344856dd34c961", size = 103368, upload-time = "2026-12-15T16:44:52.734Z" },
 ]
 
 [[package]]
@@ -1963,7 +1960,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dbos", extras = ["enterprise"], specifier = "==3.8.0a21" },
+    { name = "dbos", extras = ["enterprise"], specifier = "==3.8.0" },
     { name = "fastapi", extras = ["standard"], specifier = ">=0.121.1" },
     { name = "httpx", specifier = ">=0.28.0" },
     { name = "openai", specifier = ">=2.0.0" },
