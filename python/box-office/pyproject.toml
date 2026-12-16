@@ -1,0 +1,26 @@
+[project]
+name = "box-office"
+version = "0.1.0"
+description = "An event box office built with DBOS durable objects"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "dbos>=3.8.0a21",
+    "fastapi[standard]>=0.121.1",
+    "psycopg[binary]>=3.2.0",
+    "sqlalchemy>=2.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "black>=25.11.0",
+    "isort>=7.0.0",
+    "pytest>=8.0.0",
+]
+
+[tool.isort]
+profile = "black"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
