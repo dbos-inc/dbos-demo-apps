@@ -21,6 +21,20 @@ export DBOS_SYSTEM_DATABASE_URL="postgres://postgres:dbos@localhost:5432/dbos_qu
 
 Visit http://localhost:8000 to see the queues demo!
 
+## Connecting to DBOS Conductor
+
+To monitor and manage this app from [DBOS Conductor](https://docs.dbos.dev/conductor/overview?language=rust#connecting-to-conductor),
+register an application named `dbos-rust-queue-patterns` in the [DBOS Console](https://console.dbos.dev) and
+set `DBOS_CONDUCTOR_KEY` to a Conductor API key before starting it:
+
+```bash
+export DBOS_CONDUCTOR_KEY=<your API key>
+```
+
+The Conductor client lives in the `dbos-enterprise` crate, which must be the same version as `dbos`.
+While the app is connected, Conductor recovers its interrupted workflows, rather than the app doing
+so when it starts.
+
 ## Tests
 
 `cargo test` runs the app in-process against the same Postgres, driving its HTTP routes without

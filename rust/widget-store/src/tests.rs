@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::Request;
-use dbos::DBOS;
+use dbos::{Config, DBOS};
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use tower::ServiceExt;
@@ -92,7 +92,7 @@ async fn a_double_clicked_checkout_reserves_one_widget() {
 
 /// The app, launched on a fresh database of its own named after `test`.
 async fn test_app(test: &str) -> (DBOS, Router) {
-    let mut config = config();
+    let config = config();
     let database = format!("{}_test_{test}", database_name(&config.database_url));
     // Postgres cuts a longer name to 63 bytes, which could make it the app's own database, or
     // another test's, and the drop below would take that instead.
@@ -102,10 +102,15 @@ async fn test_app(test: &str) -> (DBOS, Router) {
          point DBOS_SYSTEM_DATABASE_URL at a database with a shorter name"
     );
     drop_database(&config.database_url, &database).await;
-    config.database_url = with_database(&config.database_url, &database);
-    // Several apps run at once, one per test, each with this pool and the store's own (up to ten);
-    // a small DBOS pool each keeps them all well under Postgres's default connection limit.
-    config.max_connections = 5;
+    let config = Config {
+        database_url: with_database(&config.database_url, &database),
+        // Several apps run at once, one per test, each with this pool and the store's own (up to ten);
+        // a small DBOS pool each keeps them all well under Postgres's default connection limit.
+        max_connections: 5,
+        // The tests never connect to Conductor, whatever the environment says.
+        conductor_key: None,
+        ..config
+    };
     build(config).await.expect("the app launches")
 }
 

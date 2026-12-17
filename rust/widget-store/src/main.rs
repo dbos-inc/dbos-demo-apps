@@ -77,14 +77,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// The configuration this app runs with: the environment's, with a local default database.
+/// The configuration this app runs with: the environment's, with a local default database, and
+/// connected to DBOS Conductor if `DBOS_CONDUCTOR_KEY` is set.
 fn config() -> Config {
-    let mut config = Config::from_env("dbos-rust-widget-store");
-    if config.database_url.is_empty() {
-        config.database_url = DEFAULT_DATABASE_URL.to_owned();
+    let database_url = std::env::var("DBOS_SYSTEM_DATABASE_URL")
+        .ok()
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| DEFAULT_DATABASE_URL.to_owned());
+    Config {
+        app_version: Some(APP_VERSION.to_owned()),
+        // Without a key, the app runs on its own.
+        conductor_key: std::env::var("DBOS_CONDUCTOR_KEY").ok(),
+        enterprise: Some(dbos_enterprise::enterprise()),
+        ..Config::new("dbos-rust-widget-store", database_url)
     }
-    config.app_version = Some(APP_VERSION.to_owned());
-    config
 }
 
 /// Registers the workflows, launches DBOS and creates the store's tables, then builds the routes.

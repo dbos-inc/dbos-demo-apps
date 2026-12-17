@@ -9,10 +9,10 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use dbos::sysdb::types::{Timestamp, WorkflowFilter, WorkflowRecord, WorkflowStatus};
+use dbos::sysdb::types::Timestamp;
 use dbos::{
     Config, DBOS, Debouncer, QueueConflict, QueueOptions, QueueRequest, RateLimit, StartOptions,
-    WorkflowRef,
+    WorkflowFilter, WorkflowRef, WorkflowState, WorkflowStatus,
 };
 use rand::seq::IndexedRandom;
 use serde::{Deserialize, Serialize};
@@ -186,7 +186,7 @@ fn thirty_minutes_ago() -> Timestamp {
 }
 
 /// A listed row's input, which it holds as the text it was stored as.
-fn debouncer_input(row: &WorkflowRecord) -> Option<DebouncerInput> {
+fn debouncer_input(row: &WorkflowStatus) -> Option<DebouncerInput> {
     serde_json::from_str(row.input.as_deref()?).ok()
 }
 
@@ -231,7 +231,7 @@ async fn list_workflows(
 }
 
 /// Rows per tenant, with tenants in the order they first appear.
-fn counts_by_tenant(rows: &[WorkflowRecord]) -> Vec<Value> {
+fn counts_by_tenant(rows: &[WorkflowStatus]) -> Vec<Value> {
     let mut counts: Vec<(&str, usize)> = Vec::new();
     for row in rows {
         let tenant = row.queue_partition_key.as_deref().unwrap_or("unknown");
@@ -252,7 +252,7 @@ async fn fair_queue_pipeline(State(app): State<App>) -> Result<Json<Value>, AppE
         .dbos
         .list_workflows(&WorkflowFilter {
             names: vec![FAIR_QUEUE_MANAGER],
-            status: vec![WorkflowStatus::Enqueued, WorkflowStatus::Pending],
+            status: vec![WorkflowState::Enqueued, WorkflowState::Pending],
             load_input: false,
             load_output: false,
             ..Default::default()
@@ -262,7 +262,7 @@ async fn fair_queue_pipeline(State(app): State<App>) -> Result<Json<Value>, AppE
         .dbos
         .list_workflows(&WorkflowFilter {
             names: vec![FAIR_QUEUE_MANAGER],
-            status: vec![WorkflowStatus::Success],
+            status: vec![WorkflowState::Success],
             created_after: Some(thirty_minutes_ago()),
             load_input: false,
             load_output: false,
@@ -275,7 +275,7 @@ async fn fair_queue_pipeline(State(app): State<App>) -> Result<Json<Value>, AppE
         .dbos
         .list_workflows(&WorkflowFilter {
             names: vec![FAIR_QUEUE_WORKFLOW],
-            status: vec![WorkflowStatus::Pending],
+            status: vec![WorkflowState::Pending],
             load_input: false,
             load_output: false,
             ..Default::default()
@@ -309,7 +309,7 @@ async fn fair_queue_pipeline(State(app): State<App>) -> Result<Json<Value>, AppE
 /// A debounced workflow is DELAYED while its window is open, ENQUEUED when it fires, PENDING while
 /// it runs, then SUCCESS. Debouncing on the tenant means at most one is DELAYED per tenant.
 async fn debouncer_pipeline(State(app): State<App>) -> Result<Json<Value>, AppError> {
-    let list = |status: WorkflowStatus, created_after: Option<Timestamp>| {
+    let list = |status: WorkflowState, created_after: Option<Timestamp>| {
         let dbos = app.dbos.clone();
         async move {
             let rows = dbos
@@ -326,13 +326,13 @@ async fn debouncer_pipeline(State(app): State<App>) -> Result<Json<Value>, AppEr
         }
     };
     Ok(Json(json!({
-        "delayed": list(WorkflowStatus::Delayed, None).await?,
-        "pending": list(WorkflowStatus::Pending, None).await?,
-        "completed": list(WorkflowStatus::Success, Some(thirty_minutes_ago())).await?,
+        "delayed": list(WorkflowState::Delayed, None).await?,
+        "pending": list(WorkflowState::Pending, None).await?,
+        "completed": list(WorkflowState::Success, Some(thirty_minutes_ago())).await?,
     })))
 }
 
-fn debouncer_item(row: &WorkflowRecord) -> Value {
+fn debouncer_item(row: &WorkflowStatus) -> Value {
     let input = debouncer_input(row);
     json!({
         "workflow_id": row.workflow_id,
@@ -368,14 +368,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// The configuration this app runs with: the environment's, with a local default database.
+/// The configuration this app runs with: the environment's, with a local default database, and
+/// connected to DBOS Conductor if `DBOS_CONDUCTOR_KEY` is set.
 fn config() -> Config {
-    let mut config = Config::from_env("dbos-rust-queue-patterns");
-    if config.database_url.is_empty() {
-        config.database_url = DEFAULT_DATABASE_URL.to_owned();
+    let database_url = std::env::var("DBOS_SYSTEM_DATABASE_URL")
+        .ok()
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| DEFAULT_DATABASE_URL.to_owned());
+    Config {
+        app_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
+        // Without a key, the app runs on its own.
+        conductor_key: std::env::var("DBOS_CONDUCTOR_KEY").ok(),
+        enterprise: Some(dbos_enterprise::enterprise()),
+        ..Config::new("dbos-rust-queue-patterns", database_url)
     }
-    config.app_version = Some(env!("CARGO_PKG_VERSION").to_owned());
-    config
 }
 
 /// Registers the workflows, launches DBOS and registers the queues, then builds the routes.

@@ -1,6 +1,6 @@
 # DBOS Rust Starter
 
-The Workflows, Schedules, Queues, Events and Messages tabs of the DBOS starter app.
+The Workflows, Schedules, Queues, Events, Messages and Conductor tabs of the DBOS starter app.
 
 **Workflows** is a three-step workflow that checkpoints each step to Postgres, a progress display,
 and a crash button. Launch a workflow, crash the app, restart it — execution resumes at the step
@@ -18,6 +18,8 @@ a read that *waits*.
 
 **Messages** is a workflow that stops and waits to be told something. Approval requests park at
 `recv` until a message arrives, from this tab or from anywhere else sharing the database.
+
+**Conductor** links to the guide for connecting the app to DBOS Conductor.
 
 ## Run it
 
@@ -82,6 +84,20 @@ The server listens on loopback only, since the crash button exits the process. C
 other way out and takes the tidy path: it stops serving and calls `shutdown()`, which leaves any
 workflow still running `PENDING` for the next launch to recover — the same end as the crash
 button, reached deliberately.
+
+## Connecting to DBOS Conductor
+
+To monitor and manage this app from [DBOS Conductor](https://docs.dbos.dev/conductor/overview?language=rust#connecting-to-conductor),
+register an application named `dbos-rust-starter` in the [DBOS Console](https://console.dbos.dev) and
+set `DBOS_CONDUCTOR_KEY` to a Conductor API key before starting it:
+
+```bash
+export DBOS_CONDUCTOR_KEY=<your API key>
+```
+
+The Conductor client lives in the `dbos-enterprise` crate, which must be the same version as `dbos`.
+While the app is connected, Conductor recovers its interrupted workflows, rather than the app doing
+so when it starts.
 
 ## Tests
 
