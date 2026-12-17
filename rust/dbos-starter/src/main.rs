@@ -1,5 +1,5 @@
-//! The DBOS Rust starter: the Workflows, Schedules, Queues, Events and Messages tabs of the starter
-//! app.
+//! The DBOS Rust starter: the Workflows, Schedules, Queues, Events, Messages and Conductor tabs of
+//! the starter app.
 //!
 //! **Workflows** is three steps, five seconds each, a progress event after each — and a crash
 //! button. Launch a workflow, crash the process, restart it, and watch execution resume at the
@@ -35,10 +35,11 @@ use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use dbos::sysdb::types::{Timestamp, WorkflowFilter};
+use dbos::sysdb::types::Timestamp;
 use dbos::{
     Change, Config, DBOS, QueueChange, QueueOptions, QueueRequest, ScheduleSpec,
-    ScheduledWorkflowInput, StartOptions, WorkflowHandle, WorkflowRef,
+    ScheduledWorkflowInput, StartOptions, WorkflowFilter, WorkflowHandle, WorkflowRef,
+    WorkflowState,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -272,14 +273,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// The configuration this app runs with: the environment's, with a local default database.
+/// The configuration this app runs with: the environment's, with a local default database, and
+/// connected to DBOS Conductor if `DBOS_CONDUCTOR_KEY` is set.
 fn config() -> Config {
-    let mut config = Config::from_env("dbos-rust-starter");
-    if config.database_url.is_empty() {
-        config.database_url = DEFAULT_DATABASE_URL.to_owned();
+    let database_url = std::env::var("DBOS_SYSTEM_DATABASE_URL")
+        .ok()
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| DEFAULT_DATABASE_URL.to_owned());
+    Config {
+        app_version: Some(APP_VERSION.to_owned()),
+        // Without a key, the app runs on its own.
+        conductor_key: std::env::var("DBOS_CONDUCTOR_KEY").ok(),
+        enterprise: Some(dbos_enterprise::enterprise()),
+        ..Config::new("dbos-rust-starter", database_url)
     }
-    config.app_version = Some(APP_VERSION.to_owned());
-    config
 }
 
 /// Registers the workflows, launches DBOS and seeds the queue, then builds the routes.
@@ -393,7 +400,7 @@ struct ScheduleStatus {
     /// `ACTIVE` or `PAUSED`, or null until the Apply button has created the schedule.
     schedule_status: Option<&'static str>,
     /// Runs in the last ten minutes, keyed by status name.
-    workflow_counts: std::collections::BTreeMap<&'static str, usize>,
+    workflow_counts: std::collections::BTreeMap<String, usize>,
 }
 
 async fn schedule_status(State(app): State<App>) -> Result<Json<ScheduleStatus>, AppError> {
@@ -418,7 +425,9 @@ async fn schedule_status(State(app): State<App>) -> Result<Json<ScheduleStatus>,
         .await?;
     let mut workflow_counts = std::collections::BTreeMap::new();
     for run in &runs {
-        *workflow_counts.entry(run.status.as_str()).or_default() += 1;
+        *workflow_counts
+            .entry(run.status.as_str().to_owned())
+            .or_default() += 1;
     }
 
     Ok(Json(ScheduleStatus {
@@ -477,7 +486,7 @@ async fn schedule_trigger(State(app): State<App>) -> Result<(), AppError> {
 struct QueueStatus {
     worker_concurrency: i32,
     /// Counts keyed by status name — `ENQUEUED`, `PENDING`, `SUCCESS`, and so on.
-    workflow_counts: std::collections::BTreeMap<&'static str, usize>,
+    workflow_counts: std::collections::BTreeMap<String, usize>,
 }
 
 /// Reads the limit back from the **row**, not from what this process registered.
@@ -494,8 +503,10 @@ async fn queue_status(State(app): State<App>) -> Result<Json<QueueStatus>, AppEr
 
     let mut workflow_counts = std::collections::BTreeMap::new();
     for handle in app.queued.lock().await.iter() {
-        let status = handle.status().await?;
-        *workflow_counts.entry(status.as_str()).or_default() += 1;
+        let state = handle.status().await?.status;
+        *workflow_counts
+            .entry(state.as_str().to_owned())
+            .or_default() += 1;
     }
 
     Ok(Json(QueueStatus {
@@ -678,7 +689,7 @@ async fn messages_start(State(app): State<App>) -> Result<String, AppError> {
 async fn approval_ids(app: &App) -> Result<Vec<String>, AppError> {
     let rows = app
         .dbos
-        .list_workflows(&dbos::sysdb::types::WorkflowFilter {
+        .list_workflows(&WorkflowFilter {
             names: vec![APPROVAL_WORKFLOW],
             limit: Some(APPROVAL_LIST_LIMIT),
             sort_desc: true,
@@ -693,9 +704,9 @@ async fn approval_ids(app: &App) -> Result<Vec<String>, AppError> {
 async fn waiting_approval_ids(app: &App) -> Result<Vec<String>, AppError> {
     let rows = app
         .dbos
-        .list_workflows(&dbos::sysdb::types::WorkflowFilter {
+        .list_workflows(&WorkflowFilter {
             names: vec![APPROVAL_WORKFLOW],
-            status: vec![dbos::sysdb::types::WorkflowStatus::Pending],
+            status: vec![WorkflowState::Pending],
             ..Default::default()
         })
         .await?;

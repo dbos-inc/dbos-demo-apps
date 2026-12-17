@@ -1,5 +1,5 @@
-# The Workflows, Schedules, Queues, Events and Messages tabs of the DBOS starter app: launch a
-# workflow, crash the process, restart, and watch it resume at the step after the last one that
+# The Workflows, Schedules, Queues, Events, Messages and Conductor tabs of the DBOS starter app:
+# launch a workflow, crash the process, restart, and watch it resume at the step after the last one that
 # finished — then fan five workflows onto a queue that runs three at a time, and change that limit
 # without restarting.
 [package]
@@ -11,7 +11,10 @@ edition = "2024"
 license = "MIT"
 
 [dependencies]
-dbos = "0.6"
+dbos = "0.7"
+# Connects the app to DBOS Conductor when DBOS_CONDUCTOR_KEY is set. Always the same version as
+# `dbos`.
+dbos-enterprise = "0.7"
 
 axum = "0.8"
 # `signal` for the Ctrl-C that ends the serve loop, so `shutdown` is reached rather than skipped.

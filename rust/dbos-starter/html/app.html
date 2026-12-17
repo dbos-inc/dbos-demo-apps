@@ -703,6 +703,7 @@
         <button class="tab-btn" onclick="switchTab('queues', this)">Queues</button>
         <button class="tab-btn" onclick="switchTab('events', this)">Events</button>
         <button class="tab-btn" onclick="switchTab('messages', this)">Messages</button>
+        <button class="tab-btn" onclick="switchTab('conductor', this)">Conductor</button>
       </div>
 
       <!-- ===== WORKFLOWS TAB ===== -->
@@ -1003,6 +1004,18 @@
             A message outlives the process that waits for it, so the sender and the receiver never have to
             be running at the same time. See the <a href="https://docs.dbos.dev/" target="_blank">DBOS docs</a>.
           </span>
+        </p>
+      </div>
+
+      <!-- ===== CONDUCTOR TAB ===== -->
+      <div id="tab-conductor" class="tab-content">
+        <p class="lede">
+          To run DBOS apps in production, connect to <strong>Conductor</strong> &mdash; the workflow control plane.
+          Conductor provides cluster-wide observability, distributed workflow recovery, autoscaling, team management,
+          metrics, and more.
+        </p>
+        <p class="lede">
+          <a href="https://docs.dbos.dev/conductor/overview?language=rust#connecting-to-conductor" target="_blank" style="color: var(--splice); font-weight: 700;">Click here</a> to connect this app to Conductor.
         </p>
       </div>
     </div>
