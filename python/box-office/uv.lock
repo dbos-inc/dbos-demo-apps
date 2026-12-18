@@ -112,7 +112,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dbos", specifier = ">=3.8.0a21" },
+    { name = "dbos", specifier = ">=3.9.0" },
     { name = "fastapi", extras = ["standard"], specifier = ">=0.121.1" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2.0" },
     { name = "sqlalchemy", specifier = ">=2.0.0" },
@@ -313,7 +313,7 @@ wheels = [
 
 [[package]]
 name = "dbos"
-version = "3.8.0a21"
+version = "3.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -324,9 +324,9 @@ dependencies = [
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/de/cb/d412ccce213407a2e26c600f7c6325dc2615d1ae324954f76efb789507de/dbos-3.8.0a21.tar.gz", hash = "sha256:d76a9ac286f78ca0285384bebc72b409f8bc1b37624e4517569e058ef5596b45", size = 717833, upload-time = "2026-12-11T23:51:32.848Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/90/9e/a56799ea01817b41c9b5cb6f3c9bf771628624676b34402c209b59a43521/dbos-3.9.0.tar.gz", hash = "sha256:134f6fceb7313a5a05c069451461613e6c0fde864307e45c6d401baefd419062", size = 725979, upload-time = "2026-12-18T16:52:48.92Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1d/88/eb152792da238124aca2e42839c05a245c9d185adb16c383b06bc1134cca/dbos-3.8.0a21-py3-none-any.whl", hash = "sha256:4074273b61cee514f19cbda3a730f409b03d187258c321a356eb14dec45a378b", size = 329416, upload-time = "2026-12-11T23:51:31.147Z" },
+    { url = "https://files.pythonhosted.org/packages/a2/98/6862ece566c72e71e5c54c7b51643b995c65b530fbe2d243cc7377b0b1a5/dbos-3.9.0-py3-none-any.whl", hash = "sha256:484b3865805372085fa4ad09f7816d88287b9de1817088e219c6337a7e7ee77e", size = 331461, upload-time = "2026-12-18T16:52:47.029Z" },
 ]
 
 [[package]]
@@ -684,8 +684,8 @@ name = "httpcore2"
 version = "2.18.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "h11" },
-    { name = "truststore" },
+    { name = "h11", marker = "python_full_version < '3.12' or sys_platform != 'emscripten'" },
+    { name = "truststore", marker = "python_full_version < '3.12' or sys_platform != 'emscripten'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/5b/0a/1876043c01e3b70e99f7191e7ee27d7814ce78c53bbd45192fe49b4b1f1d/httpcore2-2.18.1.tar.gz", hash = "sha256:102fedc5041ea203b7776445c5a3a41566d8225b030a4bb33cd9c7486645cd5e", size = 72736, upload-time = "2026-12-07T12:51:55.224Z" }
 wheels = [

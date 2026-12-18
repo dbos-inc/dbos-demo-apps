@@ -5,7 +5,7 @@ description = "An event box office built with DBOS durable objects"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "dbos>=3.8.0a21",
+    "dbos>=3.9.0",
     "fastapi[standard]>=0.121.1",
     "psycopg[binary]>=3.2.0",
     "sqlalchemy>=2.0.0",
